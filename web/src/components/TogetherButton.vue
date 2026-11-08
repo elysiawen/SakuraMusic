@@ -16,8 +16,14 @@ const props = withDefaults(defineProps<{ placement?: 'up' | 'down'; size?: numbe
 
 const room = useRoomStore();
 const player = usePlayerStore();
-/** 私人电台与一起听互斥：电台播放中入口不可用。 */
+/** 本机是否正在听私人电台。 */
 const radioActive = computed(() => Boolean(player.radio));
+/**
+ * 电台只挡「让本机占席位」的入口：不在房间时打开面板只能创建 / 加入，都会被
+ * store 拦下，干脆先置灰。已在房间里的设备（尤其是旁观那台）照常能开面板
+ * 看状态、退出或转移，不必因为本机在听电台就锁住整个「一起听」。
+ */
+const radioBlocksEntry = computed(() => radioActive.value && !room.active);
 const open = ref(false);
 const wrapRef = ref<HTMLElement | null>(null);
 
@@ -27,7 +33,7 @@ const wrapRef = ref<HTMLElement | null>(null);
  * 旁观（同账号的另一台在放）单独说一句：不点开面板也该看得出「本机没在放」。
  */
 const buttonHint = computed(() => {
-  if (radioActive.value) return '一起听 · 私人电台播放中，请先退出电台';
+  if (radioBlocksEntry.value) return '一起听 · 私人电台播放中，请先退出电台';
   if (!room.active) return '一起听';
   if (room.spectating) return '一起听 · 在另一台设备上播放';
   return room.isDuo ? '一起听 · 双人（进行中）' : '一起听 · 多人（进行中）';
@@ -53,8 +59,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
       class="icon-btn"
       type="button"
       :title="buttonHint"
-      :disabled="radioActive"
-      :class="{ 'is-active': open || room.active, 'is-blocked': radioActive }"
+      :disabled="radioBlocksEntry"
+      :class="{ 'is-active': open || room.active, 'is-blocked': radioBlocksEntry }"
       @click="open = !open"
     >
       <AppIcon name="users" :size="props.size" />
@@ -81,7 +87,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   align-items: center;
 }
 
-/* 私人电台播放中：入口明确置灰，鼠标悬停用 title 说明原因。 */
+/* 电台播放中且不在房间：入口明确置灰，鼠标悬停用 title 说明原因。 */
 .icon-btn.is-blocked {
   opacity: 0.45;
   cursor: not-allowed;

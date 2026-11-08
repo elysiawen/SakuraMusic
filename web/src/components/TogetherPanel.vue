@@ -22,7 +22,10 @@ const room = useRoomStore();
 const player = usePlayerStore();
 const toast = useToast();
 const confirm = useConfirm();
-/** 私人电台与一起听互斥：电台播放中创建/加入/转移都不可用。 */
+/**
+ * 私人电台与「让本机占席位」互斥：电台播放中创建 / 加入 / 转移到本机都不可用。
+ * 旁观设备只是显示房间状态，本机仍可继续听自己的电台。
+ */
 const radioActive = computed(() => Boolean(player.radio));
 
 const joinCode = ref('');
@@ -395,11 +398,15 @@ async function dissolveRoom(): Promise<void> {
         class="btn btn-primary together-cta"
         type="button"
         :disabled="busy || radioActive"
+        :title="radioActive ? '正在播放私人电台，请先退出电台再把一起听接到本机' : undefined"
         @click="transferHere"
       >
         转移到本机
       </button>
-      <p class="muted together-hint">转移之后，那台设备会恢复单独播放。</p>
+      <p v-if="radioActive" class="muted together-hint">
+        本机正在听私人电台，退出电台后才能把「一起听」接过来。
+      </p>
+      <p v-else class="muted together-hint">转移之后，那台设备会恢复单独播放。</p>
     </div>
 
     <!-- 人还没到齐：把邀请放在最显眼的地方。 -->

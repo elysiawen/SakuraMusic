@@ -193,7 +193,8 @@ export const useRoomStore = defineStore('room', () => {
    * 本机**占着席位**：房间的播放就在这台设备上，传输控制该交给房间。
    *
    * 与 [active] 的差别就是「在不在一起听」和「是不是我在这台上放」——
-   * 后者才是分发传输控制的判据（`useTransport` 用它）。
+   * 后者才是分发传输控制、以及私人电台互斥的判据（`useTransport` 用它）；
+   * 旁观设备（同账号另一台在放）的播放器仍归自己用，电台照常可用。
    */
   const seatActive = computed(() => active.value && !spectating.value);
   /** 席位的名字（旁观时用来把「不在本机播放」说具体）。 */
@@ -812,15 +813,16 @@ export const useRoomStore = defineStore('room', () => {
     }
 
     /*
-     * 私人电台与一起听互斥：服务端把本机拉进房间（含旁观）时，电台自动结束。
+     * 私人电台与一起听互斥：服务端把本机拉去**占席位**时，电台自动结束。
      *
-     * 这条路径不经过 create/join/reclaim —— 同一账号的另一台设备刚进房间，
-     * 第一帧快照会直接推到这里，UI 层拦不住。只在「刚进房间」时处理，
+     * 只看 mySeat：同一账号的另一台设备刚进房间时，本机这一帧是旁观，
+     * 播放器仍归自己用（下面也会在 !mySeat 处直接返回），电台不该被停。
+     * 这条路径不经过 create/join/reclaim，UI 层拦不住；只在「刚进房间」时处理，
      * 后续每次快照都触发会反复弹提示。
      */
-    if (!code.value && radioActive()) {
+    if (mySeat && !code.value && radioActive()) {
       usePlayerStore().stopRadio();
-      toast.info('已进入「一起听」，私人电台已停止', 6000);
+      toast.info('本机已进入「一起听」，私人电台已停止', 6000);
     }
 
     code.value = room.code;
@@ -972,7 +974,11 @@ export const useRoomStore = defineStore('room', () => {
     });
     player.setEndHandler(
       () => {
-        if (!active.value) return false;
+        /*
+         * 席位不在本机（旁观）时，「一曲播完」也不归房间管：本机在听自己的电台，
+         * 哪怕恰好与房间同一首歌，也不能把切歌交给一个发不出房间动作的设备。
+         */
+        if (!seatActive.value) return false;
         const track = playback.value?.track;
         if (!track || track.key !== player.current?.key) return false;
         void act('ended', { trackKey: track.key }, true);
@@ -997,12 +1003,17 @@ export const useRoomStore = defineStore('room', () => {
     const stored = readStoredRoom();
     if (stored) {
       /*
-       * 电台播放中：本次不自动回房（静默，用户没主动点一起听，不该弹提示）。
+       * 电台播放中、且上次是本机占着席位：本次不自动回房（静默，用户没主动点
+       * 一起听，不该弹提示，更不能让 join 用房间队列把电台冲掉）。
+       * 旁观存档照常恢复：播放本来就在另一台设备上，本机听自己的电台不冲突。
        * 房间码仍留在 localStorage，退出电台后下次刷新照样能回去。
        */
-      if (radioActive()) return;
+      if (radioActive() && stored.seat) return;
       pendingCode = stored.code;
       // 界面立刻能显示「在房间里」；真正的身份（本机放 or 旁观）等对账结果。
+      // 存档已写明是旁观就先立起来：否则这一小段空窗 seatActive 会被算成真，
+      // 电台卡片跟着置灰、续播也被挡住。
+      spectating.value = !stored.seat;
       code.value = stored.code;
       // 已经建连就直接对账；否则等 'hello'（上面已订阅）来触发。
       if (connect.connected) void reconcile();
@@ -1048,8 +1059,12 @@ export const useRoomStore = defineStore('room', () => {
    */
   async function reconcile(): Promise<void> {
     if (joining) return;
-    // 自动对账会反复触发（每次 hello）：静默跳过，别一遍遍弹提示。
-    if (radioActive()) return;
+    /*
+     * 电台播放中不让本机自动占席位：join 会用房间队列顶掉电台，而自动对账
+     * 每次 hello 都会跑，静默跳过即可（用户没主动点一起听，不该弹提示）。
+     * 旁观身份照常对账——同账号另一台设备在放，与本机这台听什么无关。
+     */
+    const radioOn = radioActive();
 
     /*
      * 已经在房间里、而且**本机确实是席位设备**（断线重连）：直接接回来。
@@ -1059,6 +1074,7 @@ export const useRoomStore = defineStore('room', () => {
      * 上次在另一台设备上听的人会把播放从那边抢过来。
      */
     if (active.value && me.value) {
+      if (radioOn) return;
       await reclaim(code.value ?? undefined);
       return;
     }
@@ -1069,10 +1085,11 @@ export const useRoomStore = defineStore('room', () => {
       const preview = await roomApi.preview(roomCode);
       pendingCode = null;
       if (preview.mine && preview.mine !== useConnectStore().deviceId) {
-        // 席位在我另一台设备上：一起听跟着那台走了，本机只当旁观。
+        // 席位在我另一台设备上：一起听跟着那台走了，本机只当旁观（电台照常听）。
         enterRoom(roomCode, false);
         return;
       }
+      if (radioOn) return;
       await reclaim(roomCode);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
@@ -1166,10 +1183,13 @@ export const useRoomStore = defineStore('room', () => {
     return Boolean(usePlayerStore().radio);
   }
 
-  /** 拦下「进入房间」的动作，并说明原因。 */
+  /**
+   * 拦下「让本机占席位」的动作（create / join / reclaim），并说明原因。
+   * 旁观设备只是看房间状态，不受这条约束。
+   */
   function radioBlocksRoom(): boolean {
     if (!radioActive()) return false;
-    toast.error('正在播放私人电台，请先退出电台再使用「一起听」');
+    toast.error('正在播放私人电台，请先退出电台再在本机使用「一起听」');
     return true;
   }
 

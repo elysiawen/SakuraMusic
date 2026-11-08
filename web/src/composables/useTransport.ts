@@ -11,7 +11,7 @@ import { useRoomStore } from '@/stores/room';
  * （服务端权威、两端一致），而不是只动本机——只在本地动会被镜像循环立刻拽回来，看起来像失灵。
  * 所以这些「用户意图」一律经过这里分发：在房间走 room store，否则走 player store。
  *
- * 判据是 `room.seatActive` 而不是 `room.seatActive`：同一账号的第二台设备同样「在房间里」，
+ * 判据是 `room.seatActive` 而不是 `room.active`：同一账号的第二台设备同样「在房间里」，
  * 但播放不在它那台上（旁观），那台就该老老实实用自己的播放器。
  *
  * 注意：镜像循环内部用的是 player store 的原始方法（apply），不要经过这里，
@@ -48,12 +48,13 @@ export function useTransport() {
       else void player.playQueue(list, startIndex);
     },
     /**
-     * 开始私人电台：与「一起听」互斥，也跟着平台开关走（总开关 / 首页推荐能力）。
+     * 开始私人电台：本机占着「一起听」席位时互斥；旁观设备（同账号另一台在放）
+     * 的播放器归自己用，不受影响。也跟着平台开关走（总开关 / 首页推荐能力）。
      * 首页已取回的那批会整批入队，点开时不额外请求。
      */
     startRadio: async (platform: Platform, initialTracks: UnifiedTrack[] = []): Promise<void> => {
-      if (room.active) {
-        toast.error('正在「一起听」中，请先退出再使用私人电台');
+      if (room.seatActive) {
+        toast.error('本机正在「一起听」中，请先退出再使用私人电台');
         return;
       }
       if (!preferences.isEnabled(platform, 'discover')) {
