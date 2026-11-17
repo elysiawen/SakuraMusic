@@ -85,7 +85,7 @@ const addOpen = ref(false);
           <button class="icon-btn transport-skip" type="button" title="下一首" @click="transport.next()">
             <AppIcon name="next" :size="21" filled />
           </button>
-          <!-- 音量：与左侧的模式按钮对称，滑杆悬停时从上方浮出 -->
+          <!-- 音量：与桌面端一致，滑杆悬停时从按钮右侧原地向右展开 -->
           <VolumeControl />
         </div>
 

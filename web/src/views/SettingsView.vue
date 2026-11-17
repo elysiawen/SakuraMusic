@@ -127,7 +127,7 @@ const CREDITS = [
       },
       {
         name: 'QQMusicApi / qqmusic-api-python',
-        note: 'QQ 音乐 SDK（GPLv3，PyPI 发布版 0.8.2）。本仓库自带的 qq-upstream 基于它实现三种扫码登录',
+        note: 'QQ 音乐 SDK（GPLv3，PyPI 发布版 0.9.0）。本仓库自带的 qq-upstream 基于它实现三种扫码登录',
         url: 'https://github.com/l-1124/QQMusicApi',
       },
     ],

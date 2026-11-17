@@ -560,7 +560,7 @@ ls -ld /tmp                                        # 正常应为 drwxrwxrwt
 根治办法是**始终用同一个用户**跑上游，别 root / www 混用（`/tmp` 被系统定期清理后也会自动重建，不影响使用）。
 
 **QQ 音乐上游起不来 / 报 `No module named 'qqmusic_api'`**
-自建上游要一个装了 `qqmusic-api-python==0.8.2` 的解释器：先跑一次 `node scripts/bootstrap.mjs`
+自建上游要一个装了 `qqmusic-api-python==0.9.0` 的解释器：先跑一次 `node scripts/bootstrap.mjs`
 （会创建 `.runtime/qq-upstream-venv` 并装好依赖），或手动指定解释器：
 `QQ_UPSTREAM_PYTHON=/path/to/python pnpm start:qq`。
 

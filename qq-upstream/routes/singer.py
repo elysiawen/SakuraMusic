@@ -1,7 +1,8 @@
 """歌手路由：信息 / 歌曲 / 专辑（对齐原 web 层 `routes/singer.py` 的三条）。
 
 注意「专辑」那条的方法名是 `get_album_list`（单数 album），不是 `get_albums_list` ——
-照着别处抄很容易写错。0.8.2 起这两条多了个 `order` 参数（默认按热度），我们没传，走默认排序。
+照着别处抄很容易写错。0.8.2 起这两条多了个 `order` 参数（默认按热度），0.9.0 起又多了
+`filter_type`（专辑）、`tag_id`（MV）与单独的 MV 标签接口；我们都没传，走默认排序与全部分类。
 """
 
 from __future__ import annotations

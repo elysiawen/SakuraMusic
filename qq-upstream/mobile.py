@@ -8,7 +8,7 @@
 
 **移动端只有一条路可走**：`LoginApi.checking_mobile_qrcode()`（内部建 MQTT 连接、
 订阅 `management.qrcode_login/<id>`）。SDK 的 `check_qrcode()` 里**没有 MOBILE 分支**
-（只有 wx / qq；0.7.3 与 0.8.2 都一样），把移动端二维码交给它，等于拿二维码标识去查 ptqrlogin 的接口 ——
+（只有 wx / qq；0.7.3 到 0.9.0 都一样），把移动端二维码交给它，等于拿二维码标识去查 ptqrlogin 的接口 ——
 只会空转到超时：App 那边扫了也不会有人知道，因为移动端状态是走 MQTT 推的。
 这一点与 dev 分支不同，别照抄那边的 `QRCodeLoginSession`。
 

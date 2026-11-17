@@ -4,11 +4,12 @@ import { usePlayerStore } from '@/stores/player';
 import AppIcon from './AppIcon.vue';
 
 /**
- * 音量控制：平时只是一个图标按钮，滑杆悬停时从上方浮出，
- * 避免控制区里出现一条常驻的横条。播放条与全屏播放页共用。
+ * 音量控制：平时只是一个图标按钮，滑杆悬停时从按钮右侧原地向右展开，
+ * 不占按键行宽度，左边那排按钮不会挪位。播放条与全屏播放页共用，
+ * 与桌面端（播放条 / 经典全屏页）保持一致。
  *
- * 触屏设备没有 hover，滑杆永远浮不出来（等于手机上调不了音量），
- * 所以指针为 coarse 时改成「点图标展开滑杆」，并由外层点击收起。
+ * 触屏与窄屏没有 hover（或右侧空间不够）：滑杆永远浮不出来、向右展开会顶出屏幕，
+ * 所以改成「点图标展开、从上方浮出」，并由外层点击收起。
  */
 const player = usePlayerStore();
 
@@ -124,10 +125,28 @@ function onUp(event: PointerEvent): void {
   align-items: center;
 }
 
+/*
+ * 按钮与向右展开的浮层之间有 6px 空隙。把 hover 区域向右延长盖住它，
+ * 鼠标从按钮移向滑杆时就不会中途离开 .volume-control 而让浮层收起。
+ */
+.volume-control::after {
+  content: '';
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: 100%;
+  width: 10px;
+}
+
+/*
+ * 与桌面端一致：浮层绝对定位在按钮右侧，不占控制区宽度，左边按钮不挪位。
+ * clip-path 从右侧裁到左侧，展开动画是从左边缘往右揭开，内容用 transform
+ * 缩放会变形，裁切不会。
+ */
 .volume-pop {
   position: absolute;
-  left: 50%;
-  bottom: calc(100% + 14px);
+  top: 50%;
+  left: calc(100% + 6px);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -139,32 +158,80 @@ function onUp(event: PointerEvent): void {
   -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: var(--shadow-lg);
   opacity: 0;
-  visibility: hidden;
-  /* 面板以图标为轴心居中，弹出与收起都带上位移。 */
-  transform: translate(-50%, 8px);
+  clip-path: inset(0 100% 0 0);
+  transform: translateY(-50%);
+  pointer-events: none;
+  /* 收起留 120ms 宽限：桥接万一没接住，鼠标还有时间回到浮层上。 */
   transition:
-    opacity 0.2s ease,
-    transform 0.2s ease,
-    visibility 0.2s;
+    clip-path 0.25s cubic-bezier(0.22, 0.61, 0.36, 1) 0.12s,
+    opacity 0.2s ease 0.12s;
 }
 
-/* 透明桥接：滑杆与按钮之间有 14px 间隙，没有它鼠标移过去就会收起。 */
+/* 浮层到按钮之间的透明桥接，鼠标移过去不会收起。 */
 .volume-pop::after {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -14px;
-  height: 14px;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  width: 8px;
 }
 
-.volume-control:hover .volume-pop,
-.volume-pop:hover,
-/* 触屏：点图标展开（.is-open），因为没有 hover 可用。 */
-.volume-control.is-open .volume-pop {
-  opacity: 1;
-  visibility: visible;
-  transform: translate(-50%, 0);
+/* 有 hover 的设备：鼠标悬停展开（展开不等那 120ms，收起才留宽限）。 */
+@media (hover: hover) and (pointer: fine) {
+  .volume-control:hover .volume-pop,
+  .volume-pop:hover {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    pointer-events: auto;
+    transition-delay: 0s;
+  }
+}
+
+/*
+ * 触屏 / 窄屏：没有 hover 可用，且向右展开会顶出屏幕，
+ * 所以改成「点图标展开、从上方浮出」，并由外层点击收起。
+ */
+@media (hover: none), (pointer: coarse), (max-width: 640px) {
+  .volume-pop {
+    top: auto;
+    bottom: calc(100% + 14px);
+    left: 50%;
+    clip-path: none;
+    transform: translate(-50%, 8px);
+    visibility: hidden;
+    transition:
+      opacity 0.2s ease,
+      transform 0.2s ease,
+      visibility 0.2s;
+  }
+
+  .volume-pop::after {
+    top: auto;
+    bottom: -14px;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 14px;
+  }
+
+  .volume-control.is-open .volume-pop {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+  }
+}
+
+/* 窄窗口但仍有鼠标：保留悬停展开，只是改为向上浮出。 */
+@media (max-width: 640px) and (hover: hover) and (pointer: fine) {
+  .volume-control:hover .volume-pop,
+  .volume-pop:hover {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+  }
 }
 
 .volume-track {
