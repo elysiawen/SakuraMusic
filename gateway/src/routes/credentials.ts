@@ -4,6 +4,7 @@ import { isPlatform, PLATFORM_LABEL, type Platform } from '../upstream/types';
 import * as bind from '../services/bind';
 import * as vault from '../services/credentials';
 import { requireUser } from '../services/users';
+import { revokePlatformShares } from '../services/vipShares';
 import * as netease from '../upstream/netease';
 import * as qq from '../upstream/qq';
 
@@ -66,11 +67,22 @@ export async function registerCredentialRoutes(app: FastifyInstance): Promise<vo
     },
   );
 
-  /** 解绑服务端保存的凭据。 */
+  /**
+   * 解绑服务端保存的凭据。
+   *
+   * 同时收回该平台的会员共享：解绑之后网关已经拿不到这份凭据，授权继续留着毫无意义；
+   * 而重新绑定另一个账号时，旧授权还会悄悄指向新账号，所以必须一起清掉。
+   * 先撤共享再删凭据：即便删凭据失败，也不会留下「换了账号还带着旧授权」的状态。
+   */
   app.delete<{ Params: { platform: string } }>('/api/credentials/:platform', async (request) => {
     const user = await requireUser(request);
     const platform = assertPlatform(request.params.platform);
+    /*
+     * 先删凭据、再撤授权：与 claimInvite 里对凭据行的 `for share` 锁配合，
+     * 「解绑」与「领取」并发时不会留下一张指向空凭据的授权。
+     */
     await vault.deleteServerCredential(user.id, platform);
+    await revokePlatformShares(user.id, platform);
     return { ok: true };
   });
 

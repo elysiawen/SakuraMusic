@@ -11,6 +11,7 @@ import { registerPlatformRoutes } from './routes/platform';
 import { registerPreferenceRoutes } from './routes/preferences';
 import { registerRoomRoutes } from './routes/rooms';
 import { registerStreamRoutes } from './routes/stream';
+import { registerVipShareRoutes } from './routes/vipShares';
 import { setDeviceLifecycleHooks } from './services/connect';
 import { onDeviceOffline, onDeviceOnline } from './services/rooms';
 import { bindSessionReply } from './services/users';
@@ -116,6 +117,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerStreamRoutes(app);
   await registerConnectRoutes(app);
   await registerRoomRoutes(app);
+  await registerVipShareRoutes(app);
 
   return app;
 }

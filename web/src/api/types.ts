@@ -203,6 +203,50 @@ export interface ServerCredential {
   updatedAt: string;
 }
 
+/** 会员共享里的一位用户（供方或受方）。 */
+export interface VipShareUser {
+  userId: string;
+  username: string;
+  nickname: string;
+  avatar: string | null;
+}
+
+/** 一条还没被领取的分享码。 */
+export interface VipShareInvite {
+  id: string;
+  platform: Platform;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** 一条生效中的会员共享授权。`user` 是「对端」：借出时是受方，借入时是供方。 */
+export interface VipShareGrant {
+  id: string;
+  platform: Platform;
+  user: VipShareUser;
+  createdAt: string;
+}
+
+/**
+ * 播放 VIP 歌曲时的鉴权偏好（按平台分别设置）：
+ *   auto   自动：自己播得了就用自己的，只有 VIP 歌曲自己播不了/只能试听时才借；
+ *   shared 优先共享：VIP 歌曲优先用借来的会员，借不到才退回自己的；
+ *   own    仅自己：从不借用，播不了就是播不了。
+ *
+ * 只影响 VIP 歌曲；普通歌曲永远用登录用户自己的账号。
+ */
+export type VipShareMode = 'auto' | 'shared' | 'own';
+
+/** 我的会员共享总览。 */
+export interface VipShareOverview {
+  /** 我生成、还没被领取且没过期的分享码。 */
+  invites: VipShareInvite[];
+  /** 我借给别人的。 */
+  outgoing: VipShareGrant[];
+  /** 别人借给我的。 */
+  incoming: VipShareGrant[];
+}
+
 export type BindStatus =
   | 'waiting'
   | 'scanned'
@@ -339,6 +383,11 @@ export interface PlayResolveResult {
   trial: boolean;
   /** 直连地址：客户端自己向 CDN 取流，服务器不占音频带宽。 */
   direct?: DirectStream;
+  /**
+   * 这一次的会员权益来自**别人**的分享（账号级会员共享，不是「一起听」房间）。
+   * 为空表示用的是自己的凭据。界面靠它在播放条上说明「这首是谁的会员」。
+   */
+  sharedBy?: { userId: string; name: string };
 }
 
 /** 平台的固定顺序：合并、展示都按它来，不要依赖对象键序。 */

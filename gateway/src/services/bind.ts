@@ -10,7 +10,8 @@ import { badRequest, upstreamError } from '../lib/errors';
 import { PLATFORM_LABEL, type CredentialBundle, type Platform } from '../upstream/types';
 import * as netease from '../upstream/netease';
 import * as qq from '../upstream/qq';
-import { saveServerCredential } from './credentials';
+import { hasServerCredential, saveServerCredential } from './credentials';
+import { revokePlatformShares } from './vipShares';
 
 const TICKET_TTL_MS = 5 * 60 * 1000;
 
@@ -210,7 +211,19 @@ export async function commitBind(
   pending.delete(ticket);
 
   if (mode === 'server') {
+    /*
+     * 绕过「解绑」直接重新绑定时，旧凭据会被覆盖。此时必须把该平台的会员共享撤掉，
+     * 否则既有的授权会悄悄指向新账号（受方以为还在借旧账号的会员）。
+     * 正常 UI 不会走到这里：已绑定后只提供「刷新 / 解绑」，不会再出现扫码绑定。
+     *
+     * 顺序是「先写新凭据、再撤授权」：`claimInvite` 会对凭据行加 `for share` 锁，
+     * 这样无论领取发生在写入前还是写入后，最后那一步删除都能把它建立的授权一起清掉；
+     * 反过来（先撤后写）会留下一个「撤完共享、还没写新凭据」的窗口，
+     * 恰好在这时领取的授权会指向随后的新账号。
+     */
+    const existed = await hasServerCredential(userId, item.platform).catch(() => true);
     await saveServerCredential(userId, item.bundle);
+    if (existed) await revokePlatformShares(userId, item.platform);
     return { platform: item.platform, mode, profile: item.bundle.profile };
   }
 

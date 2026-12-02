@@ -101,14 +101,18 @@ const addOpen = ref(false);
             直连基本必然被 CDN 拒绝，所以这里写「中转」不会是错的。
           -->
           <!--
-            这首用的是「一起听」里对方的会员权益。必须常驻显示：
-            否则用户既不知道为什么会突然能播，也判断不出共享有没有真正生效。
+            这首用的是「一起听」房间里的共享地址，或别人通过账号级会员共享借给你的会员。
+            必须常驻显示：否则用户既不知道为什么会突然能播，也判断不出共享有没有真正生效。
           -->
           <span
-            v-if="player.usingShared"
+            v-if="player.usingShared || player.sharedBy"
             class="tag"
             style="color: var(--brand-600)"
-            title="这首用的是「一起听」里对方提供的会员权益，不是你的账号"
+            :title="
+              player.sharedBy
+                ? `这首用的是 ${player.sharedBy.name} 分享的会员权益，不是你的账号`
+                : '这首用的是「一起听」里对方提供的会员权益，不是你的账号'
+            "
           >
             共享
           </span>

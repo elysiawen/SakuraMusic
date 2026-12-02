@@ -24,6 +24,10 @@ import type {
   ServerCredential,
   UnifiedTrack,
   UserStats,
+  VipShareGrant,
+  VipShareInvite,
+  VipShareMode,
+  VipShareOverview,
 } from './types';
 
 /* ------------------------------ 账户 ------------------------------ */
@@ -76,6 +80,32 @@ export const credentialApi = {
     ),
 };
 
+/* ---------------------------- 会员共享 ---------------------------- */
+
+/**
+ * 账号级会员共享（与「一起听」房间内的共享无关）。
+ *
+ * 供方生成一次性分享码，受方领取后长期有效，直到任一方停用。
+ * 只有凭据**存在服务器上**的平台才能分享 —— 网关必须能自己拿到供方的 cookie 才能代取流。
+ */
+export const vipShareApi = {
+  list: () => apiRequest<VipShareOverview>('/api/vip-shares'),
+  createInvite: (platform: Platform) =>
+    apiRequest<{ invite: VipShareInvite; code: string }>('/api/vip-shares/invites', {
+      method: 'POST',
+      body: { platform },
+    }),
+  cancelInvite: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/vip-shares/invites/${id}`, { method: 'DELETE' }),
+  claim: (code: string) =>
+    apiRequest<{ share: VipShareGrant }>('/api/vip-shares/claim', {
+      method: 'POST',
+      body: { code },
+    }),
+  revoke: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/vip-shares/${id}`, { method: 'DELETE' }),
+};
+
 /* ------------------------------ 音乐 ------------------------------ */
 
 export const musicApi = {
@@ -91,10 +121,20 @@ export const musicApi = {
     apiRequest<{ track: UnifiedTrack }>(`/api/track/${platform}/${encodeURIComponent(id)}`),
   lyric: (platform: Platform, id: string) =>
     apiRequest<LyricResult>(`/api/track/${platform}/${encodeURIComponent(id)}/lyric`),
-  resolvePlay: (platform: Platform, id: string, quality: Quality) =>
+  /**
+   * `vip` 是「这首歌要不要会员」：网关只在它为 true（或未知但补查后为 true）时，
+   * 才会借用别人分享的会员。非 VIP 歌曲一律用登录用户自己的凭据。
+   */
+  resolvePlay: (
+    platform: Platform,
+    id: string,
+    quality: Quality,
+    vip?: boolean,
+    shareMode?: VipShareMode,
+  ) =>
     apiRequest<PlayResolveResult>('/api/play/resolve', {
       method: 'POST',
-      body: { platform, id, quality },
+      body: { platform, id, quality, vip, shareMode },
     }),
   discoverFeed: (platforms?: string) =>
     apiRequest<DiscoverFeed>('/api/discover/feed', { query: { platforms } }),

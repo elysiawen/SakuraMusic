@@ -170,4 +170,38 @@ create table if not exists user_preferences (
   updated_at timestamptz not null default now(),
   primary key (user_id, key)
 );
+
+-- 会员共享（账号级，独立于「一起听」房间）：一次性邀请码。
+--
+-- 邀请码只在这里存 sha256，明文只在生成的那一次响应里出现 —— 即使库被拖走也拿不到能用的码。
+-- claimed_by 记下领取人：码是一次性的，领过即作废；expires_at 默认 7 天。
+create table if not exists vip_share_invites (
+  id            bigserial   primary key,
+  code_hash     text        not null unique,
+  owner_user_id bigint      not null references users(id) on delete cascade,
+  platform      text        not null,
+  created_at    timestamptz not null default now(),
+  expires_at    timestamptz not null,
+  claimed_by    bigint      references users(id) on delete set null,
+  claimed_at    timestamptz
+);
+create index if not exists vip_share_invites_owner_idx
+  on vip_share_invites (owner_user_id, created_at desc);
+
+-- 已生效的授权：供方把某个平台的会员借给受方，撤销 = 删行。
+--
+-- (grantee_user_id, platform) 唯一：每个人每个平台只能有一个供方，
+-- 否则「这首该借谁的会员」就没有唯一答案了。
+create table if not exists vip_shares (
+  id              bigserial   primary key,
+  owner_user_id   bigint      not null references users(id) on delete cascade,
+  grantee_user_id bigint      not null references users(id) on delete cascade,
+  platform        text        not null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create unique index if not exists vip_shares_grantee_platform_key
+  on vip_shares (grantee_user_id, platform);
+create index if not exists vip_shares_owner_idx
+  on vip_shares (owner_user_id, created_at desc);
 `;

@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { credentialApi } from '@/api';
+import { credentialApi, vipShareApi } from '@/api';
 import { roomApi, type TogetherOverview, type TogetherPartner } from '@/api/room';
-import { PLATFORMS, PLATFORM_LABEL, type Platform } from '@/api/types';
+import {
+  PLATFORMS,
+  PLATFORM_LABEL,
+  type Platform,
+  type VipShareGrant,
+  type VipShareInvite,
+  type VipShareMode,
+  type VipShareOverview,
+} from '@/api/types';
 import AppIcon from '@/components/AppIcon.vue';
 import CoverArt from '@/components/CoverArt.vue';
 import QrBindDialog from '@/components/QrBindDialog.vue';
@@ -11,6 +19,7 @@ import { useConfirm } from '@/composables/useConfirm';
 import { useToast } from '@/composables/useToast';
 import { useAuthStore } from '@/stores/auth';
 import { useCredentialStore } from '@/stores/credential';
+import { usePlayerStore } from '@/stores/player';
 import { avatarGradient, formatRelativeTime, formatTogetherDuration, formatVipLabel } from '@/utils/format';
 
 /**
@@ -20,6 +29,7 @@ import { avatarGradient, formatRelativeTime, formatTogetherDuration, formatVipLa
  */
 const auth = useAuthStore();
 const credentials = useCredentialStore();
+const player = usePlayerStore();
 const toast = useToast();
 const confirm = useConfirm();
 
@@ -73,6 +83,185 @@ async function loadTogether(): Promise<void> {
     togetherError.value = error instanceof Error ? error.message : '一起听数据加载失败';
   } finally {
     togetherLoading.value = false;
+  }
+}
+
+/* ------------------------------ 会员共享 ------------------------------ */
+
+/** 账号级会员共享：我借出的、我借来的、还没被领取的分享码。 */
+const vipShares = ref<VipShareOverview | null>(null);
+const vipLoading = ref(true);
+const vipError = ref('');
+const creatingInvite = ref<Platform | null>(null);
+/** 刚生成的分享码明文（服务端只存哈希，明文只在这一刻出现一次）。 */
+const inviteCodes = ref<
+  Partial<Record<Platform, { id: string; code: string; expiresAt: string }>>
+>({});
+const claimCode = ref('');
+const claiming = ref(false);
+const stoppingShare = ref<string | null>(null);
+/** 正在撤销的分享码：挡住连点，第二次请求只会得到「不存在」。 */
+const cancelingInvite = ref<string | null>(null);
+
+/**
+ * 能不能分享这个平台：凭据必须存在服务器上。
+ *
+ * 「仅本机」的 cookie 只存在于这台浏览器，网关拿不到就没法替受方取流 —— 这是物理条件。
+ */
+function canShare(platform: Platform): boolean {
+  return modeOf(platform) === 'server';
+}
+
+/** 播放 VIP 歌曲时用谁的会员（按平台保存在 player store，下一次起播生效）。 */
+function vipShareModeOf(platform: Platform): VipShareMode {
+  return player.vipShareModeOf(platform);
+}
+
+function changeVipShareMode(platform: Platform, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  if (value === 'auto' || value === 'shared' || value === 'own') {
+    player.setVipShareMode(platform, value);
+  }
+}
+
+/**
+ * 邀请链接用 **hash** 携带分享码（`/account#vip-share=CODE`），而不是查询参数：
+ * hash 不会随请求发给服务器，也就不会出现在反向代理的访问日志里。
+ */
+function inviteLink(code: string): string {
+  return `${location.origin}/account#vip-share=${encodeURIComponent(code)}`;
+}
+
+/** 到期时间的正向写法（`formatRelativeTime` 是给过去的时间用的，未来只会显示「刚刚」）。 */
+function formatExpiry(iso: string): string {
+  const diff = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diff) || diff <= 0) return '已过期';
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  if (diff >= day) return `${Math.floor(diff / day)} 天后过期`;
+  if (diff >= hour) return `${Math.floor(diff / hour)} 小时后过期`;
+  return `${Math.max(1, Math.floor(diff / 60_000))} 分钟后过期`;
+}
+
+async function loadVipShares(): Promise<void> {
+  vipLoading.value = true;
+  vipError.value = '';
+  try {
+    vipShares.value = await vipShareApi.list();
+    /*
+     * 顺手清掉已经不在「待领取」里的码卡片：对方已经领取、或码已过期时，
+     * 继续显示只会让人复制一个已经作废的邀请链接。
+     */
+    const next = { ...inviteCodes.value };
+    for (const platform of PLATFORMS) {
+      const shown = next[platform];
+      if (shown && !vipShares.value.invites.some((invite) => invite.id === shown.id)) {
+        delete next[platform];
+      }
+    }
+    inviteCodes.value = next;
+  } catch (error) {
+    vipError.value = error instanceof Error ? error.message : '会员共享数据加载失败';
+  } finally {
+    vipLoading.value = false;
+  }
+}
+
+async function createInvite(platform: Platform): Promise<void> {
+  creatingInvite.value = platform;
+  try {
+    const result = await vipShareApi.createInvite(platform);
+    inviteCodes.value[platform] = {
+      id: result.invite.id,
+      code: result.code,
+      expiresAt: result.invite.expiresAt,
+    };
+    await loadVipShares();
+    toast.success('分享码已生成，把邀请链接发给好友即可');
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '生成分享码失败');
+  } finally {
+    creatingInvite.value = null;
+  }
+}
+
+async function copyInviteLink(code: string): Promise<void> {
+  const link = inviteLink(code);
+  try {
+    await navigator.clipboard.writeText(link);
+    toast.success('邀请链接已复制');
+  } catch {
+    // 非 HTTPS 或浏览器不给剪贴板权限时退回手动复制。
+    window.prompt('复制这个邀请链接发给好友：', link);
+  }
+}
+
+async function claimShare(): Promise<void> {
+  const code = claimCode.value.trim();
+  if (!code) return;
+  claiming.value = true;
+  try {
+    const { share } = await vipShareApi.claim(code);
+    const name = share.user.nickname || share.user.username;
+    toast.success(`已领取 ${name} 分享的${PLATFORM_LABEL[share.platform]}会员`);
+    claimCode.value = '';
+    // 从地址栏去掉一次性分享码：刷新页面时不该再提示领取。
+    const url = new URL(location.href);
+    url.searchParams.delete('vip-share');
+    url.hash = '';
+    history.replaceState(null, '', url.toString());
+    await loadVipShares();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '领取失败');
+  } finally {
+    claiming.value = false;
+  }
+}
+
+async function cancelInvite(invite: VipShareInvite): Promise<void> {
+  if (cancelingInvite.value) return;
+  cancelingInvite.value = invite.id;
+  try {
+    await vipShareApi.cancelInvite(invite.id);
+    // 如果卡片上显示的正是这条码，一并摘掉：它已经不可能被领取，留着只会让人白复制。
+    const shown = inviteCodes.value[invite.platform];
+    if (shown?.id === invite.id) {
+      const next = { ...inviteCodes.value };
+      delete next[invite.platform];
+      inviteCodes.value = next;
+    }
+    await loadVipShares();
+    toast.success('分享码已撤销');
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '撤销失败');
+  } finally {
+    cancelingInvite.value = null;
+  }
+}
+
+async function stopShare(share: VipShareGrant): Promise<void> {
+  const incoming = vipShares.value?.incoming.some((item) => item.id === share.id) ?? false;
+  const name = share.user.nickname || share.user.username;
+  const label = PLATFORM_LABEL[share.platform];
+  const ok = await confirm.ask({
+    title: '停用会员共享',
+    message: incoming
+      ? `停用后，你将立即失去 ${name} 分享的${label}会员。`
+      : `停用后，${name} 将立即失去你分享的${label}会员。`,
+    confirmLabel: '停用',
+    danger: true,
+  });
+  if (!ok) return;
+
+  stoppingShare.value = share.id;
+  try {
+    await vipShareApi.revoke(share.id);
+    await loadVipShares();
+    toast.success('会员共享已停用');
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '停用失败');
+  } finally {
+    stoppingShare.value = null;
   }
 }
 
@@ -155,6 +344,24 @@ onMounted(async () => {
   avatarUrl.value = auth.user?.avatar ?? '';
   void refreshAllStatus();
   void loadTogether();
+  void loadVipShares();
+
+  // 邀请链接（`/account#vip-share=CODE`）直接带入分享码，点一下「领取共享」即可。
+  // 同时兼容旧的查询参数形式，免得已经发出去的链接失效。
+  const preset =
+    new URLSearchParams(location.hash.replace(/^#/, '')).get('vip-share') ??
+    new URLSearchParams(location.search).get('vip-share');
+  if (preset) {
+    claimCode.value = preset.trim().toUpperCase();
+    /*
+     * 读完立刻从地址栏抹掉：分享码本身就是「领取凭证」，留在 URL 里会被写进历史记录，
+     * 页面加载外部头像时也可能经由 Referer 带出去。
+     */
+    const url = new URL(location.href);
+    url.searchParams.delete('vip-share');
+    url.hash = '';
+    history.replaceState(null, '', url.toString());
+  }
 });
 
 async function refreshAllStatus(): Promise<void> {
@@ -228,7 +435,10 @@ async function unbind(platform: Platform): Promise<void> {
   const label = mode === 'server' ? '服务器上加密保存的' : '本机保存的';
   const ok = await confirm.ask({
     title: `解绑${PLATFORM_LABEL[platform]}`,
-    message: `${label}凭据将被删除，之后需要重新扫码登录才能继续使用该平台。`,
+    message:
+      mode === 'server'
+        ? `${label}凭据将被删除，之后需要重新扫码登录才能继续使用该平台；你借出的该平台会员共享与还没被领取的邀请码会一并撤销。`
+        : `${label}凭据将被删除，之后需要重新扫码登录才能继续使用该平台。`,
     confirmLabel: '解绑',
     danger: true,
   });
@@ -236,6 +446,8 @@ async function unbind(platform: Platform): Promise<void> {
   try {
     await credentials.unbind(platform);
     delete statusMap.value[platform];
+    // 服务端解绑会连带撤销该平台的共享，面板要立刻反映出来。
+    if (mode === 'server') await loadVipShares();
     toast.success(`已解绑${PLATFORM_LABEL[platform]}`);
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '解绑失败');
@@ -457,6 +669,186 @@ async function onBound(): Promise<void> {
           最近一次更新：{{ formatRelativeTime(credentials.serverItems[0]?.updatedAt ?? '') }}。
         </template>
       </p>
+    </section>
+
+    <!-- 会员共享（账号级，与「一起听」房间内的共享无关） -->
+    <section class="glass panel">
+      <div class="panel-title">
+        <AppIcon name="link" :size="17" />
+        <h2>会员共享</h2>
+        <span class="muted" style="font-size: 12px; margin-left: auto">
+          把你的会员借给指定的 Sakura Music 用户
+        </span>
+      </div>
+
+      <p class="muted" style="font-size: 12.5px; margin: 0 0 8px; line-height: 1.7">
+        生成分享码发给好友，对方领取后即可用你的会员播放 VIP 歌曲，直到任一方停用。
+        只共享取流权限，cookie 不出网关；电台、推荐、平台歌单等仍用对方自己的账号。
+      </p>
+      <p class="muted" style="font-size: 12px; margin: 0 0 16px; line-height: 1.7">
+        对方播放会记在你的账号上，可能占用并发设备数，请只分享给信任的人，随时可停用。
+      </p>
+
+      <p v-if="vipLoading" class="muted" style="font-size: 12.5px; margin: 0">正在加载…</p>
+      <p v-else-if="vipError" class="muted" style="font-size: 12.5px; margin: 0">{{ vipError }}</p>
+
+      <div v-else class="stack" style="gap: 16px">
+        <div class="vip-grid">
+          <div v-for="platform in platforms" :key="platform" class="vip-card">
+            <div class="row" style="gap: 8px; align-items: center">
+              <strong>{{ PLATFORM_LABEL[platform] }}</strong>
+              <span
+                class="tag"
+                :style="canShare(platform) ? 'color: var(--success)' : 'color: var(--text-mute)'"
+              >
+                {{ canShare(platform) ? '可分享' : '无法分享' }}
+              </span>
+            </div>
+
+            <p
+              v-if="!canShare(platform)"
+              class="muted"
+              style="font-size: 11.5px; margin: 6px 0 0; line-height: 1.6"
+            >
+              该平台凭据没有保存在服务器上（未绑定，或当前是「仅本机」）。
+              改成「服务器保存」后，网关才能代好友取流。
+            </p>
+
+            <template v-else>
+              <button
+                class="btn"
+                type="button"
+                style="margin-top: 10px"
+                :disabled="creatingInvite === platform"
+                @click="createInvite(platform)"
+              >
+                <AppIcon name="plus" :size="13" />
+                {{ creatingInvite === platform ? '生成中…' : '生成分享码' }}
+              </button>
+
+              <div v-if="inviteCodes[platform]" class="vip-code">
+                <code>{{ inviteCodes[platform]!.code }}</code>
+                <button
+                  class="btn"
+                  type="button"
+                  @click="copyInviteLink(inviteCodes[platform]!.code)"
+                >
+                  <AppIcon name="copy" :size="13" />
+                  复制邀请链接
+                </button>
+                <span class="muted" style="font-size: 11.5px">
+                  {{ formatExpiry(inviteCodes[platform]!.expiresAt) }}
+                </span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- 领取别人的分享 -->
+        <div class="stack" style="gap: 6px">
+          <span class="field-label">领取别人的分享</span>
+          <div class="row" style="gap: 8px; flex-wrap: wrap">
+            <input
+              v-model="claimCode"
+              class="input"
+              style="flex: 1; min-width: 180px"
+              maxlength="14"
+              placeholder="输入好友给你的分享码"
+              @keyup.enter="claimShare"
+            />
+            <button
+              class="btn btn-primary"
+              type="button"
+              :disabled="!claimCode.trim() || claiming"
+              @click="claimShare"
+            >
+              {{ claiming ? '领取中…' : '领取共享' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 待领取的分享码 -->
+        <div v-if="vipShares && vipShares.invites.length > 0" class="stack" style="gap: 6px">
+          <span class="field-label">我已生成、还没被领取的分享码（分享码只在生成时显示一次）</span>
+          <ul class="vip-list">
+            <li v-for="invite in vipShares.invites" :key="invite.id" class="vip-row">
+              <span class="stack" style="gap: 1px; min-width: 0; flex: 1">
+                <strong>{{ PLATFORM_LABEL[invite.platform] }} 分享码</strong>
+                <span class="muted" style="font-size: 11.5px">
+                  {{ formatRelativeTime(invite.createdAt) }}生成 · {{ formatExpiry(invite.expiresAt) }}
+                </span>
+              </span>
+              <button
+                class="btn btn-danger"
+                type="button"
+                :disabled="cancelingInvite === invite.id"
+                @click="cancelInvite(invite)"
+              >
+                撤销
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <!-- 我分享给谁 -->
+        <div v-if="vipShares && vipShares.outgoing.length > 0" class="stack" style="gap: 6px">
+          <span class="field-label">我分享给</span>
+          <ul class="vip-list">
+            <li v-for="share in vipShares.outgoing" :key="share.id" class="vip-row">
+              <span class="stack" style="gap: 1px; min-width: 0; flex: 1">
+                <strong class="truncate">{{ share.user.nickname || share.user.username }}</strong>
+                <span class="muted" style="font-size: 11.5px">
+                  {{ PLATFORM_LABEL[share.platform] }} 会员 · {{ formatRelativeTime(share.createdAt) }}领取
+                </span>
+              </span>
+              <button
+                class="btn btn-danger"
+                type="button"
+                :disabled="stoppingShare === share.id"
+                @click="stopShare(share)"
+              >
+                停用
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <!-- 我正在借用谁 -->
+        <div v-if="vipShares && vipShares.incoming.length > 0" class="stack" style="gap: 6px">
+          <span class="row" style="gap: 8px; align-items: baseline">
+            <span class="field-label">我正在借用</span>
+            <span class="muted" style="font-size: 11.5px">仅影响 VIP 歌曲的鉴权</span>
+          </span>
+          <ul class="vip-list">
+            <li v-for="share in vipShares.incoming" :key="share.id" class="vip-row">
+              <span class="stack" style="gap: 1px; min-width: 0; flex: 1">
+                <strong class="truncate">{{ share.user.nickname || share.user.username }}</strong>
+                <span class="muted" style="font-size: 11.5px">
+                  {{ PLATFORM_LABEL[share.platform] }} 会员 · {{ formatRelativeTime(share.createdAt) }}领取
+                </span>
+              </span>
+              <select
+                class="input vip-mode"
+                :value="vipShareModeOf(share.platform)"
+                title="播放 VIP 歌曲时用谁的会员（普通歌曲始终用你自己的账号）"
+                @change="changeVipShareMode(share.platform, $event)"
+              >
+                <option value="auto">自动</option>
+                <option value="shared">优先 TA 的</option>
+                <option value="own">仅自己</option>
+              </select>
+              <button
+                class="btn"
+                type="button"
+                :disabled="stoppingShare === share.id"
+                @click="stopShare(share)"
+              >
+                停用
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <!-- 修改密码 -->
@@ -703,5 +1095,65 @@ async function onBound(): Promise<void> {
 .together-partner-more {
   flex: none;
   color: var(--text-mute);
+}
+
+/* ------------------------------ 会员共享 ------------------------------ */
+.vip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.vip-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* 刚生成的分享码：等宽字，方便手抄或核对。 */
+.vip-code {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+}
+
+.vip-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  color: var(--brand-600);
+}
+
+.vip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vip-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* 「VIP 播放用谁」的小下拉：别让它被 flex 拉宽。 */
+.vip-mode {
+  flex: none;
+  width: auto;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 </style>

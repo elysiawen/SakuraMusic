@@ -9,6 +9,7 @@ import {
   type Quality,
   type TrackSource,
   type UnifiedTrack,
+  type VipShareMode,
 } from '@/api/types';
 import { useToast } from '@/composables/useToast';
 import { useLibraryStore } from './library';
@@ -69,6 +70,8 @@ interface PersistedPlayerState {
   proxyOnly?: Platform[];
   /** 各平台的取流方式；旧存档没有这一项，按 auto（智能）处理。 */
   routeMode?: Partial<Record<Platform, RouteMode>>;
+  /** 各平台播放 VIP 歌曲时用谁的会员；旧存档没有这一项，按 auto（自动）处理。 */
+  vipShareMode?: Partial<Record<Platform, VipShareMode>>;
   /** 上次的播放现场：队列、听到第几首、听到哪儿了（秒）。 */
   queue?: UnifiedTrack[];
   index?: number;
@@ -364,6 +367,10 @@ export const usePlayerStore = defineStore('player', () => {
   const proxyOnly = ref<Platform[]>(persisted.proxyOnly ?? []);
   /** 各平台的取流方式，缺省即智能（= 改动之前的行为）。 */
   const routeMode = ref<Partial<Record<Platform, RouteMode>>>(persisted.routeMode ?? {});
+  /** 各平台 VIP 歌曲的鉴权偏好，缺省自动（自己播不了才借）。 */
+  const vipShareMode = ref<Partial<Record<Platform, VipShareMode>>>(
+    persisted.vipShareMode ?? {},
+  );
   const lyric = ref<LyricResult>({ lrc: '', trans: '', roma: '' });
   const lyricLoading = ref(false);
   const expanded = ref(false);
@@ -379,6 +386,13 @@ export const usePlayerStore = defineStore('player', () => {
    * 也判断不出共享到底生效没有。
    */
   const usingShared = ref(false);
+  /**
+   * 账号级会员共享：这一首实际用的是谁分享的会员；`null` = 自己的凭据。
+   *
+   * 与 `usingShared`（一起听房间里的共享地址）是两套：这里由**网关**在
+   * `/api/play/resolve` 里判断并回传，客户端只负责显示，不参与取流决策。
+   */
+  const sharedBy = ref<{ userId: string; name: string } | null>(null);
   /**
    * 一起听会员共享：房间把「别人解析好的直链」从这里递进来。
    *
@@ -543,6 +557,7 @@ export const usePlayerStore = defineStore('player', () => {
       preferredPlatform: preferredPlatform.value,
       proxyOnly: proxyOnly.value,
       routeMode: routeMode.value,
+      vipShareMode: vipShareMode.value,
       queue: capped.queue,
       index: capped.index,
       position: currentTime.value,
@@ -615,6 +630,21 @@ export const usePlayerStore = defineStore('player', () => {
     if (mode !== 'proxy' && proxyOnly.value.includes(platform)) {
       proxyOnly.value = proxyOnly.value.filter((item) => item !== platform);
     }
+    persist();
+  }
+
+  /**
+   * 某个平台播放 VIP 歌曲时用谁的会员；没设过就是自动（自己播不了才借）。
+   *
+   * 只对 VIP 歌曲有意义：普通歌曲无论选什么，网关都只用登录用户自己的凭据。
+   */
+  function vipShareModeOf(platform: Platform): VipShareMode {
+    return vipShareMode.value[platform] ?? 'auto';
+  }
+
+  /** 改某个平台的 VIP 鉴权偏好。只影响下一次起播（正在播的这一首不会中途换账号）。 */
+  function setVipShareMode(platform: Platform, mode: VipShareMode): void {
+    vipShareMode.value = { ...vipShareMode.value, [platform]: mode };
     persist();
   }
 
@@ -855,6 +885,7 @@ export const usePlayerStore = defineStore('player', () => {
     error.value = '';
     // 起播前先摘掉上一首的「共享」标识：解析失败提前返回时，不能让界面继续显示它。
     usingShared.value = false;
+    sharedBy.value = null;
     /*
      * 清掉上一次的"实际档位"：解析要等网络，这段时间它属于上一首，
      * 留着会让档位芯片与降级提示都停在上一次的结果上（明明是另一首歌）。
@@ -877,7 +908,14 @@ export const usePlayerStore = defineStore('player', () => {
        * 自己解析失败而手上有共享地址时不算错，本来就是为了借别人的。
        */
       const shared = sharedSourceProvider?.(source.platform, track.key) ?? null;
-      const own = await musicApi.resolvePlay(source.platform, source.id, quality.value).catch(
+      // 带上 track.vip：网关据此判断「这首要不要借别人的会员」（非 VIP 一律用自己的账号）。
+      const own = await musicApi.resolvePlay(
+        source.platform,
+        source.id,
+        quality.value,
+        track.vip,
+        vipShareModeOf(source.platform),
+      ).catch(
         (cause: unknown) => {
           if (shared) return null;
           throw cause;
@@ -922,6 +960,8 @@ export const usePlayerStore = defineStore('player', () => {
       usingDirect.value = useDirect;
       // 这一首用的到底是不是对方会员：界面常驻标识、以及「为什么会跳过」的解释都靠它。
       usingShared.value = Boolean(shared);
+      // 账号级共享是网关判断的：它借了谁的凭据，resolve 的响应里就带谁。
+      sharedBy.value = shared ? null : (result.sharedBy ?? null);
       /*
        * 只有智能模式才准备回退。直连模式下用户要的就是「不通就失败」，
        * 偷偷回退到中转等于把他的设置改了。
@@ -1551,10 +1591,15 @@ export const usePlayerStore = defineStore('player', () => {
     routeMode,
     routeModeOf,
     setRouteMode,
+    /** 各平台播放 VIP 歌曲时用谁的会员（auto / shared / own）。 */
+    vipShareModeOf,
+    setVipShareMode,
     /** 当前这首走的是不是直连（false = 字节经网关转发）。 */
     usingDirect,
     /** 当前这首用的是不是一起听里对方提供的会员地址。 */
     usingShared,
+    /** 账号级会员共享：这首用的是谁分享的会员（null = 自己的凭据）。 */
+    sharedBy,
     /**
      * 注入一起听会员共享的地址来源。
      *
