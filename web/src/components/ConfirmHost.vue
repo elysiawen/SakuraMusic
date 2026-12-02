@@ -44,7 +44,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 <template>
   <!-- 挂在应用根部仍是 fixed 定位的视口坐标，这里保留 Teleport 以防将来被放进内容区 -->
   <Teleport to="body">
-    <div v-if="pending" class="modal-mask" @click.self="settle(false)">
+    <div v-if="pending" class="modal-mask confirm-mask" @click.self="settle(false)">
       <div class="modal" style="width: min(420px, 100%)">
         <div class="between">
           <h3 class="modal-title">{{ pending.title }}</h3>
@@ -94,6 +94,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </template>
 
 <style scoped>
+/*
+ * 确认框必须永远盖在业务弹窗之上。
+ * 两者都是 Teleport 到 body 的 .modal-mask（z-index: 50），层级只靠 DOM 顺序，
+ * 而编辑/详情弹窗晚于宿主挂载就会把确认框压在下面，所以这里单独抬高层级。
+ */
+.confirm-mask {
+  z-index: 70;
+}
+
 .confirm-points {
   display: flex;
   flex-direction: column;

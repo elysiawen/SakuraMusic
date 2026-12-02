@@ -1,5 +1,13 @@
 import { apiRequest } from './client';
 import type {
+  AdminCredentialList,
+  AdminOverview,
+  AdminDeviceList,
+  AdminRole,
+  AdminSessionList,
+  AdminUserDetail,
+  AdminUserList,
+  AdminVipShareOverview,
   AlbumDetail,
   ArtistDetail,
   BindCommitResult,
@@ -104,6 +112,60 @@ export const vipShareApi = {
     }),
   revoke: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/vip-shares/${id}`, { method: 'DELETE' }),
+};
+
+/* ------------------------------ 管理后台 ------------------------------ */
+
+/**
+ * 管理员专用接口（`users.role === 'admin'`）。
+ *
+ * 只读写管理维度：账号角色 / 禁用、强制重置密码、全站凭据健康度与共享关系。
+ * 所有响应都不含密钥与 cookie —— 管理端只负责「看状态、做处置」，拿不到任何凭据原文。
+ */
+export const adminApi = {
+  overview: () => apiRequest<AdminOverview>('/api/admin/overview'),
+  users: (params: { query?: string; role?: string; status?: string; page?: number; limit?: number }) =>
+    apiRequest<AdminUserList>('/api/admin/users', { query: params }),
+  userDetail: (id: string) =>
+    apiRequest<AdminUserDetail>(`/api/admin/users/${encodeURIComponent(id)}`),
+  updateUser: (id: string, input: { nickname?: string; role?: AdminRole; disabled?: boolean }) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: input,
+    }),
+  resetPassword: (id: string, password: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/password`, {
+      method: 'POST',
+      body: { password },
+    }),
+  deleteUser: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  sessions: (params: { query?: string; status?: string; page?: number; limit?: number }) =>
+    apiRequest<AdminSessionList>('/api/admin/sessions', { query: params }),
+  revokeSession: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  devices: (params: { query?: string; kind?: string; page?: number; limit?: number }) =>
+    apiRequest<AdminDeviceList>('/api/admin/devices', { query: params }),
+  kickDevice: (userId: string, deviceId: string) =>
+    apiRequest<{ ok: boolean }>('/api/admin/devices/kick', {
+      method: 'POST',
+      body: { userId, deviceId },
+    }),
+  credentials: (params: { platform?: string; status?: string; page?: number; limit?: number }) =>
+    apiRequest<AdminCredentialList>('/api/admin/credentials', { query: params }),
+  vipShares: () => apiRequest<AdminVipShareOverview>('/api/admin/vip-shares'),
+  revokeShare: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/vip-shares/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  cancelInvite: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/vip-share-invites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
 
 /* ------------------------------ 音乐 ------------------------------ */

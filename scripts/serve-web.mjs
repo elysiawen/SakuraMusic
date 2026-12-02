@@ -154,6 +154,16 @@ const server = createServer((req, res) => {
     return;
   }
 
+  /*
+   * 管理后台是独立入口：/admin、/admin/users 这类路径要回退到 admin.html，
+   * 不能落到主应用的 index.html，否则刷新管理页会回到主站。
+   */
+  const adminEntry = resolve(distRoot, 'admin.html');
+  if ((pathname === '/admin' || pathname.startsWith('/admin/')) && existsSync(adminEntry)) {
+    serveFile(req, res, pathname, adminEntry, statSync(adminEntry));
+    return;
+  }
+
   // 带扩展名的请求是真的 404（避免把缺失的 js/css 当成 HTML 返回，导致诡异的解析报错）。
   if (extname(pathname) !== '') {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

@@ -88,6 +88,8 @@ interface DeviceSession {
   userId: string;
   name: string;
   kind: DeviceKind;
+  /** 本次连接建立时间（epoch 毫秒），管理后台据此显示在线时长。 */
+  connectedAt: number;
   state: PlaybackSnapshot | null;
   send: (event: string, payload: unknown) => void;
   /**
@@ -328,6 +330,7 @@ export function attachDevice(reply: FastifyReply, userId: string, input: AttachI
     userId,
     name,
     kind,
+    connectedAt: Date.now(),
     state: null,
     send: (event, payload) => {
       if (raw.writableEnded || raw.destroyed) return;
@@ -406,6 +409,49 @@ export function sendToDevice(userId: string, deviceId: string, event: string, pa
 export function listOnlineDeviceIds(userId: string): string[] {
   const devices = registry.get(userId);
   return devices ? [...devices.keys()] : [];
+}
+
+/** 管理后台用的全站在线设备快照。只深拷贝一层，状态对象本身是只读的。 */
+export interface DeviceSnapshot {
+  userId: string;
+  deviceId: string;
+  name: string;
+  kind: DeviceKind;
+  connectedAt: number;
+  state: PlaybackSnapshot | null;
+}
+
+export function snapshotDevices(): DeviceSnapshot[] {
+  const result: DeviceSnapshot[] = [];
+  for (const [userId, devices] of registry) {
+    for (const session of devices.values()) {
+      result.push({
+        userId,
+        deviceId: session.deviceId,
+        name: session.name,
+        kind: session.kind,
+        connectedAt: session.connectedAt,
+        state: session.state,
+      });
+    }
+  }
+  return result;
+}
+
+/** 管理员强制断开一台设备：直接摘掉 SSE 连接，下一次心跳前对方就会收到离线。 */
+export function disconnectDevice(userId: string, deviceId: string): boolean {
+  const session = registry.get(userId)?.get(String(deviceId ?? '').trim());
+  if (!session) return false;
+  session.detach();
+  return true;
+}
+
+/** 用户被禁用/删除时，把其名下所有设备连接一并摘掉。 */
+export function disconnectUserDevices(userId: string): void {
+  const devices = registry.get(userId);
+  if (!devices) return;
+  // 先复制一份：detach 会同步修改这张 Map。
+  for (const session of [...devices.values()]) session.detach();
 }
 
 /** 把一条控制指令转发给目标设备。 */

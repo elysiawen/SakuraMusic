@@ -402,7 +402,12 @@ location /api/ {
     proxy_send_timeout 600s;
 }
 
-# 4) SPA 路由回退 —— 必须放最后，否则 /discover、/search 这类前端路由会 404
+# 4) 管理后台独立入口：/admin、/admin/users 刷新时回到 admin.html
+location ^~ /admin {
+    try_files $uri /admin.html;
+}
+
+# 5) SPA 路由回退 —— 必须放最后，否则 /discover、/search 这类前端路由会 404
 location / {
     try_files $uri $uri/ /index.html;
 }
@@ -447,6 +452,9 @@ pnpm build      # 产物就地写进 gateway/dist 与 web/dist
 ```
 
 Nginx 托管 `web/dist` 时**不用拷文件、不用重启 Nginx、不用重启网关**（只有网关代码改动才需要重启）。挂了 CDN 再刷一下 `/` 与 `/index.html` 两个地址即可——静态资源带内容哈希且 `immutable`，入口页一更新，客户端自然会去拉新的哈希资源。
+
+> 管理后台是独立入口 `admin.html`。自己写 Nginx 配置时，记得保留上面那段 `location ^~ /admin`，
+> 否则 `/admin`、`/admin/users` 刷新会回退到主应用的 `index.html`；用 `pnpm start:prod` 的内置静态服务则已自动处理。
 
 ### 升级已有部署（结构自动，老数据补一次）
 

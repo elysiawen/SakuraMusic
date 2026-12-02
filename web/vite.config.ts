@@ -3,10 +3,37 @@ import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    {
+      /*
+       * 管理后台使用 /admin、/admin/users、/admin/shares 这样的路径。
+       * 开发环境没有 Nginx，这里把 /admin* 统一改写到独立入口 admin.html，
+       * 刷新或直接粘贴地址时也能落在管理页而不是主应用。
+       */
+      name: 'sakura-admin-html-fallback',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url && /^\/admin(?:\/|\?|#|$)/.test(req.url)) {
+            req.url = '/admin.html';
+          }
+          next();
+        });
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  build: {
+    rollupOptions: {
+      // 管理后台是独立入口：生产构建会多产出一个 dist/admin.html，不经过主应用路由。
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        admin: fileURLToPath(new URL('./admin.html', import.meta.url)),
+      },
     },
   },
   server: {

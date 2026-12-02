@@ -65,7 +65,12 @@ async function submit(): Promise<void> {
 
     <div class="login-card glass">
       <div class="stack" style="align-items: center; gap: 10px; margin-bottom: 22px">
-        <span class="brand-mark" style="width: 54px; height: 54px; font-size: 26px">🌸</span>
+        <img
+          class="brand-mark"
+          src="/logo.png"
+          alt="Sakura Music"
+          style="width: 54px; height: 54px"
+        />
         <!-- 固定品牌名：登录/注册的区分交给下面的页签与按钮文案 -->
         <h1 style="font-size: 22px">Sakura Music</h1>
       </div>

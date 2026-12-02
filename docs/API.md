@@ -99,6 +99,7 @@
    - [3.6 个人音乐库](#36-个人音乐库)
   - [3.7 平台账号音乐库（只读 + 导入）](#37-平台账号音乐库只读--导入)
    - [3.8 会员共享](#38-会员共享)
+   - [3.9 管理后台](#39-管理后台)
 4. [播放链路说明](#4-播放链路说明)
 5. [错误码表](#5-错误码表)
 6. [客户端实现要点](#6-客户端实现要点)
@@ -1165,6 +1166,38 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 - 每个受方**每个平台**只能有一个供方：已有一条授权时领取另一个人的码会返回 `409 vip_share_exists`，
   需要先停用原来的（同一个人重复领取同一个码是幂等的）。
 - 不能领取自己生成的码（`400 vip_share_self`）；过期码 `400 vip_share_invite_expired`；已领码 `409 vip_share_invite_claimed`。
+
+---
+
+### 3.9 管理后台
+
+仅 `users.role = 'admin'` 可用。未登录 `401`；已登录但不是管理员 `403 admin_required`。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /api/admin/overview` | 数据看板：用户 / 会话 / 播放 / 凭据 / 共享 / 一起听累计 |
+| `GET /api/admin/users` | 用户列表；支持 `query`（用户名或昵称模糊匹配）、`role`（admin/user）、`status`（active/disabled）、`page`、`limit`（上限 100） |
+| `GET /api/admin/users/:id` | 用户详情：基础信息、凭据元信息、借出/借入共享、最近 20 条播放 |
+| `PATCH /api/admin/users/:id` | Body `{ role?, disabled? }`；修改角色或启用状态 |
+| `POST /api/admin/users/:id/password` | Body `{ password }`（至少 8 位）；重置密码并踢掉该用户所有会话 |
+| `DELETE /api/admin/users/:id` | 删除用户（外键级联清理其余数据） |
+| `GET /api/admin/sessions` | 全站登录会话；支持 `query`（用户名或昵称）、`status`（active/expired）、`page`、`limit` |
+| `DELETE /api/admin/sessions/:id` | 强制吊销一条登录会话，客户端下一次请求即 `401` |
+| `GET /api/admin/devices` | 全站在线设备（SSE 长连接快照）；支持 `query`（用户或设备名）、`kind`（web/android/windows）、`page`、`limit` |
+| `POST /api/admin/devices/kick` | Body `{ userId, deviceId }`；强制断开一台在线设备，客户端断开后可按原有逻辑重连 |
+| `GET /api/admin/credentials` | 全站凭据元信息；支持 `platform`、`status`、`page`、`limit` |
+| `GET /api/admin/vip-shares` | 全站生效共享与未领取邀请码（各上限 200 条） |
+| `DELETE /api/admin/vip-shares/:id` | 删除任意一条共享 |
+| `DELETE /api/admin/vip-share-invites/:id` | 作废一个未领取的邀请码 |
+
+规则：
+
+- 管理员**不能改自己的角色、不能禁用自己**（`400 cannot_modify_self`），也不能删除自己。
+- 降级 / 禁用 / 删除后必须**至少保留一个管理员**，否则 `400 last_admin`。
+- `disabled: true` 会**强制下线**（删除该用户全部会话），并撤销其作为供方的共享、作废其未领取的邀请码。
+- 被禁用的账号：登录时密码正确也返回 `403 account_disabled`；已登录的旧会话同样直接 `403 account_disabled`。
+- 管理接口使用独立 DTO，凭据只返回 `platform/status/lastError/lastCheckedAt/updatedAt`，
+  **绝不返回 `iv/tag/ciphertext/cookie`**。
 
 ---
 

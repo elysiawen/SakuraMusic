@@ -708,14 +708,15 @@ textarea {
   padding: 6px 8px 16px;
 }
 
+/* 品牌图标与桌面端共用同一张 logo（public/logo.png）。 */
 .brand-mark {
-  display: grid;
-  place-items: center;
+  display: block;
+  flex: none;
   width: 40px;
   height: 40px;
   border-radius: 13px;
-  font-size: 20px;
-  background: linear-gradient(135deg, var(--brand-300), var(--brand-600));
+  background: #fff;
+  object-fit: cover;
   box-shadow: 0 12px 24px -12px var(--brand-500);
 }
 

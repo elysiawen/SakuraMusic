@@ -15,6 +15,8 @@ create table if not exists users (
   updated_at    timestamptz not null default now()
 );
 create unique index if not exists users_username_key on users (lower(username));
+-- 管理后台的禁用标记：非空即表示账号被管理员停用，登录与已登录请求都会被拒绝。
+alter table users add column if not exists disabled_at timestamptz;
 
 create table if not exists sessions (
   id         bigserial   primary key,

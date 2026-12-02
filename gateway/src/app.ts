@@ -2,6 +2,7 @@ import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { config } from './config';
 import { ApiError } from './lib/errors';
+import { registerAdminRoutes } from './routes/admin';
 import { registerAuthRoutes } from './routes/auth';
 import { registerConnectRoutes } from './routes/connect';
 import { registerCredentialRoutes } from './routes/credentials';
@@ -118,6 +119,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerConnectRoutes(app);
   await registerRoomRoutes(app);
   await registerVipShareRoutes(app);
+  await registerAdminRoutes(app);
 
   return app;
 }

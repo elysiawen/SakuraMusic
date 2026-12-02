@@ -247,6 +247,176 @@ export interface VipShareOverview {
   incoming: VipShareGrant[];
 }
 
+/* ------------------------------ 管理后台 ------------------------------ */
+
+/** 管理后台可以切换的账号角色。 */
+export type AdminRole = 'admin' | 'user';
+
+/** 管理后台概览统计。 */
+export interface AdminOverview {
+  users: {
+    total: number;
+    admins: number;
+    disabled: number;
+    newToday: number;
+    activeToday: number;
+  };
+  sessions: { active: number };
+  plays: { today: number; week: number };
+  credentials: Array<{ platform: Platform; status: string; count: number }>;
+  shares: { active: number; pendingInvites: number };
+  togetherSeconds: number;
+  platformPlays: Array<{ platform: Platform; plays: number }>;
+  topTracks: Array<{
+    platform: Platform;
+    trackId: string;
+    title: string;
+    artists: string;
+    plays: number;
+  }>;
+}
+
+/** 管理后台用户列表 / 详情里的用户条目。 */
+export interface AdminUser {
+  id: string;
+  username: string;
+  nickname: string;
+  avatar: string | null;
+  role: string;
+  createdAt: string;
+  disabledAt: string | null;
+  plays: number;
+  lastPlayedAt: string | null;
+  favorites: number;
+  playlists: number;
+  sessions: number;
+}
+
+export interface AdminUserList {
+  items: AdminUser[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+/** 管理端看到的第三方凭据（不含任何密钥 / cookie）。 */
+export interface AdminCredential {
+  platform: Platform;
+  status: string;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  updatedAt: string;
+}
+
+/** 凭据列表条目：在凭据本体上补上所属用户。 */
+export interface AdminCredentialItem extends AdminCredential {
+  userId: string;
+  username: string;
+  nickname: string;
+}
+
+export interface AdminCredentialList {
+  items: AdminCredentialItem[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+/** 管理端看到的登录会话。刻意不含 token 哈希。 */
+export interface AdminSession {
+  id: string;
+  userId: string;
+  username: string;
+  nickname: string;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+
+export interface AdminSessionList {
+  items: AdminSession[];
+  total: number;
+  page: number;
+  pageCount: number;
+}
+
+/** 管理端看到的在线设备（来自内存里的 SSE 连接快照）。 */
+export interface AdminDevice {
+  userId: string;
+  username: string;
+  nickname: string;
+  deviceId: string;
+  name: string;
+  kind: 'web' | 'android' | 'windows' | string;
+  connectedAt: string;
+  playing: boolean;
+  track: string | null;
+  artists: string | null;
+  lastReportAt: string | null;
+}
+
+export interface AdminDeviceList {
+  items: AdminDevice[];
+  total: number;
+  page: number;
+  pageCount: number;
+}
+
+/** 分享关系里的一位对端用户。 */
+export interface AdminShareUser {
+  userId: string;
+  username: string;
+  nickname: string;
+  avatar: string | null;
+}
+
+/** 用户借出 / 借入的一条会员共享。 */
+export interface AdminShareEdge {
+  id: string;
+  platform: Platform;
+  createdAt: string;
+  user: AdminShareUser;
+}
+
+export interface AdminRecentPlay {
+  platform: Platform;
+  title: string;
+  artists: string;
+  playedAt: string;
+}
+
+export interface AdminUserDetail {
+  user: AdminUser;
+  credentials: AdminCredential[];
+  outgoing: AdminShareEdge[];
+  incoming: AdminShareEdge[];
+  recentPlays: AdminRecentPlay[];
+}
+
+/** 生效中的共享：供方 → 受方。 */
+export interface AdminVipShare {
+  id: string;
+  platform: Platform;
+  createdAt: string;
+  owner: AdminShareUser;
+  grantee: AdminShareUser;
+}
+
+/** 还没被领取的邀请码。 */
+export interface AdminVipInvite {
+  id: string;
+  platform: Platform;
+  createdAt: string;
+  expiresAt: string;
+  owner: AdminShareUser;
+}
+
+export interface AdminVipShareOverview {
+  shares: AdminVipShare[];
+  invites: AdminVipInvite[];
+}
+
 export type BindStatus =
   | 'waiting'
   | 'scanned'

@@ -33,7 +33,7 @@ const unboundPlatforms = computed<Platform[]>(() =>
 <template>
   <aside class="app-sidebar">
     <div class="brand">
-      <span class="brand-mark">🌸</span>
+      <img class="brand-mark" src="/logo.png" alt="Sakura Music" />
       <div class="stack" style="gap: 0">
         <span class="brand-text">Sakura Music</span>
         <span class="brand-sub">Aggregated</span>

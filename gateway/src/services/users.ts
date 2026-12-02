@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { config, SESSION_COOKIE } from '../config';
 import { execute, one, query } from '../db';
-import { badRequest, conflict, notFound, unauthorized } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound, unauthorized } from '../lib/errors';
 import { hashPassword, verifyPassword } from '../lib/crypto';
 
 export interface UserRow {
@@ -12,6 +12,7 @@ export interface UserRow {
   nickname: string;
   avatar: string | null;
   role: string;
+  disabled_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -139,6 +140,8 @@ export async function currentUser(request: FastifyRequest): Promise<UserRow | nu
       [hashToken(token)],
     );
     if (row && !exceedsMaxAge(new Date(row.session_created_at), Date.now())) {
+      // 被禁用的账号即使还留着旧会话也不放行；这里不写入请求缓存，直接拒绝。
+      if (row.disabled_at) throw forbidden('账号已被禁用，请联系管理员', 'account_disabled');
       user = row;
       await renewSession(request, token, row);
     }
@@ -209,6 +212,8 @@ export async function login(
   // 用户不存在时也走一次散列校验，避免通过响应时间枚举用户名。
   const ok = user ? await verifyPassword(password, user.password_hash) : false;
   if (!user || !ok) throw unauthorized('用户名或密码不正确', 'invalid_credentials');
+  // 密码正确才提示禁用状态，避免用响应差异枚举账号。
+  if (user.disabled_at) throw forbidden('账号已被禁用，请联系管理员', 'account_disabled');
 
   await createSession(request, reply, user.id);
   return toPublicUser(user);
