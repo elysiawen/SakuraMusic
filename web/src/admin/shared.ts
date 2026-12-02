@@ -61,9 +61,15 @@ export function displayName(user: { nickname?: string | null; username: string }
   return user.nickname || user.username;
 }
 
-/** 把冗长的 UA 归纳成「浏览器 · 系统」，完整值由调用方放在 title 里。 */
+/** 把冗长的 UA 归纳成「客户端 · 系统」，完整值由调用方放在 title 里。 */
 export function describeUserAgent(ua: string | null): string {
   if (!ua) return '未知设备';
+
+  // 桌面端 BFF 会写死 `SakuraDesktop/<版本>`，安卓端走 OkHttp（默认 `okhttp/<版本>`）；
+  // 这两者要在浏览器关键词之前识别，否则都会被归成「浏览器」。
+  if (/^SakuraDesktop\//i.test(ua)) return '桌面客户端';
+  if (/^okhttp\//i.test(ua)) return '安卓客户端';
+
   const browser = /Edg\//.test(ua)
     ? 'Edge'
     : /OPR\//.test(ua)
