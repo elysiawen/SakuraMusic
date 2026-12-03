@@ -12,7 +12,7 @@
  */
 import type { FastifyReply } from 'fastify';
 import { badRequest, notFound } from '../lib/errors';
-import { DAY_MS, readNumber, readString, sanitizeSources, type TrackSnapshot } from './playback';
+import { DAY_MS, readNumber, readString, sanitizeTrack, type TrackSnapshot } from './playback';
 
 export type DeviceKind = 'web' | 'android' | 'windows';
 
@@ -218,19 +218,12 @@ function sanitizeSnapshot(input: unknown): PlaybackSnapshot | null {
   let track: TrackSnapshot | null = null;
   const trackRaw = raw.track;
   if (trackRaw && typeof trackRaw === 'object') {
-    const source = trackRaw as Record<string, unknown>;
-    const key = readString(source.key, 200);
-    if (key) {
-      track = {
-        key,
-        title: readString(source.title, 200),
-        artists: readString(source.artists, 300),
-        album: readString(source.album, 200),
-        cover: readString(source.cover, 1000) || null,
-        durationMs: readNumber(source.durationMs, 0, 0, DAY_MS),
-        sources: sanitizeSources(source.sources),
-      };
-    }
+    /*
+     * 用公共清洗函数而不是在这里手拼字段：手拼的版本漏过 `vip`，
+     * 跟随端拿到的会员角标永远是空的，借用策略也就没法按 VIP 走。
+     * 清洗规则与「一起听」房间保持同一份。
+     */
+    track = sanitizeTrack(trackRaw);
   }
 
   const duration = readNumber(raw.duration, 0, 0, DAY_MS);

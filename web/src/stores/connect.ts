@@ -1101,6 +1101,9 @@ export const useConnectStore = defineStore('connect', () => {
    * 三种情况都停在当前这台：它没有跟随任何人（它就是源头）、下游不在设备列表里
    * （离线或还没入册，只能先跟眼前这台）、下游已经在来路上出现过（成环或指回本机，
    * 再往下就找不到源头了）。
+   *
+   * 成环时停在**最初请求的那台**（`id`）：如果停在"环上的前一台"，下一个节拍从
+   * 新的当前设备再走一遍会得到另一个答案，目标会在环上来回跳，还会持续触发上报。
    */
   function resolveFollowSource(id: string): string {
     const seen = new Set<string>([deviceId.value, id]);
@@ -1108,7 +1111,8 @@ export const useConnectStore = defineStore('connect', () => {
 
     for (;;) {
       const next = devices.value.find((item) => item.deviceId === current)?.state?.following;
-      if (!next || seen.has(next)) return current;
+      if (!next) return current;
+      if (seen.has(next)) return id;
       if (!devices.value.some((item) => item.deviceId === next)) return current;
       seen.add(next);
       current = next;
