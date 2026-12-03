@@ -187,6 +187,14 @@ function readDeviceName(): string {
 }
 
 /**
+ * SSE 永久关闭后的重建间隔。
+ *
+ * 浏览器只在网络层断开时自动重连；重连请求一旦拿到非 200（502/504/401 等），
+ * EventSource 会直接进入 CLOSED 并且再也不试，故障恢复后必须自己重建。
+ */
+const SSE_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
+
+/**
  * 上报的设备形态，决定它在别人的设备列表里显示什么图标。
  *
  * Web 端也要跟着走：手机浏览器打开的页面同样是「移动设备」，
@@ -248,6 +256,11 @@ export const useConnectStore = defineStore('connect', () => {
   const othersPlaying = computed(() => others.value.some((item) => item.state?.playing === true));
 
   let source: EventSource | null = null;
+  /** SSE 彻底关闭后的重建定时器与退避次数。 */
+  let sseRetryTimer: number | undefined;
+  let sseRetryAttempt = 0;
+  /** 是否处于「已停止」状态：登出后异步探测回来不能再偷偷建连。 */
+  let stopped = true;
   let stopStateWatch: WatchStopHandle | null = null;
   let stopSeekWatch: WatchStopHandle | null = null;
   let stopVolumeWatch: WatchStopHandle | null = null;
@@ -641,6 +654,9 @@ export const useConnectStore = defineStore('connect', () => {
   /** 建立设备长连接。重复调用无副作用。 */
   function start(): void {
     if (source) return;
+    stopped = false;
+    // 主动/自动重连都从这里进来，先把待执行的重建取消，避免双连接。
+    clearSseRetry();
 
     const stream = new EventSource(
       connectApi.eventsUrl({ deviceId: deviceId.value, name: deviceName.value, kind: resolveKind() }),
@@ -653,13 +669,15 @@ export const useConnectStore = defineStore('connect', () => {
     });
 
     stream.addEventListener('error', () => {
-      /*
-       * 不做重试：EventSource 自己会重连。
-       * 只有服务端明确拒绝（未登录、响应不是事件流）时它才彻底关闭，
-       * 那时清掉引用，交给下一次登录重新建立。
-       */
       connected.value = false;
-      if (stream.readyState === EventSource.CLOSED && source === stream) source = null;
+      /*
+       * 网络层断开由 EventSource 自己重连；但重连拿到非 200（502/504/401 等）时
+       * 它会直接 CLOSED 并且不再尝试，必须自己带退避重建，否则故障恢复后永远离线。
+       */
+      if (stream.readyState !== EventSource.CLOSED) return;
+      if (source === stream) source = null;
+      stream.close();
+      scheduleSseRetry();
     });
 
     stream.addEventListener('hello', (event) => {
@@ -668,6 +686,9 @@ export const useConnectStore = defineStore('connect', () => {
       emitRoom('hello', null);
       // 一连上就自报现状：网关重启或断线重连之后，这是唯一一次主动对表的机会。
       void report();
+      // 连接真正可用：重置退避，后续再断也从 1s 起。
+      sseRetryAttempt = 0;
+      clearSseRetry();
     });
 
     stream.addEventListener('devices', (event) => {
@@ -696,7 +717,50 @@ export const useConnectStore = defineStore('connect', () => {
     startReporting();
   }
 
+  /** 取消待执行的重建（连接已建立或主动断开时）。 */
+  function clearSseRetry(): void {
+    if (sseRetryTimer !== undefined) {
+      window.clearTimeout(sseRetryTimer);
+      sseRetryTimer = undefined;
+    }
+  }
+
+  function scheduleSseRetry(): void {
+    if (sseRetryTimer !== undefined) return;
+    const wait = SSE_RETRY_DELAYS_MS[Math.min(sseRetryAttempt, SSE_RETRY_DELAYS_MS.length - 1)];
+    sseRetryAttempt += 1;
+    sseRetryTimer = window.setTimeout(() => {
+      sseRetryTimer = undefined;
+      void reopenSse();
+    }, wait);
+  }
+
+  /**
+   * CLOSED 后重建连接。
+   *
+   * 先用一次轻量请求探会话：401/403 说明会话失效，交给登录流程，不能无限重试；
+   * 其它失败（网关还没恢复）继续按退避重试。
+   */
+  async function reopenSse(): Promise<void> {
+    if (source || stopped) return;
+    try {
+      await connectApi.time();
+    } catch (caught) {
+      if (caught instanceof ApiError && (caught.status === 401 || caught.status === 403)) return;
+      scheduleSseRetry();
+      return;
+    }
+    // 探测期间可能已经登出。
+    if (stopped) return;
+    start();
+    // 登录态刚失效等情况下 start 不会建连接，继续退避。
+    if (!source) scheduleSseRetry();
+  }
+
   function stop(): void {
+    stopped = true;
+    clearSseRetry();
+    sseRetryAttempt = 0;
     source?.close();
     source = null;
     connected.value = false;
