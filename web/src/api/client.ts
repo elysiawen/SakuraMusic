@@ -1,5 +1,3 @@
-import { getLocalCookieMap } from './localVault';
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -20,15 +18,6 @@ let sessionExpiredHandler: (() => void) | null = null;
 
 export function setSessionExpiredHandler(handler: () => void): void {
   sessionExpiredHandler = handler;
-}
-
-function toBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = '';
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /**
@@ -81,14 +70,10 @@ function buildQuery(query: RequestOptions['query']): string {
   return text ? `?${text}` : '';
 }
 
-/** 统一的接口请求封装：自动携带会话 Cookie 与本机凭据头。 */
+/** 统一的接口请求封装：自动携带会话 Cookie。 */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   headers['X-Sakura-Client'] = clientTag();
-  const localCookies = getLocalCookieMap();
-  if (Object.keys(localCookies).length > 0) {
-    headers['X-Sakura-Credential'] = toBase64Url(JSON.stringify(localCookies));
-  }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(path + buildQuery(options.query), {

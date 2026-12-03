@@ -94,7 +94,7 @@ export async function registerRoomRoutes(app: FastifyInstance): Promise<void> {
    *
    * 受方不需要、也拿不到任何凭据；供方的 cookie 全程不出网关。
    *
-   * 前提是供方把凭据存在了服务器上。用「仅本机」模式时网关根本拿不到那份 cookie，
+   * 前提是供方已在服务端保存凭据（凭据统一加密保存在服务端）。没有该平台的凭据时，
    * 这里会明确报 `400 credential_not_on_server`，而不是假装成功然后让播放静默失败。
    */
   app.post<{
@@ -112,7 +112,7 @@ export async function registerRoomRoutes(app: FastifyInstance): Promise<void> {
     const cookie = await loadStoredCookie(target.ownerUserId, target.platform);
     if (!cookie) {
       throw badRequest(
-        'TA 的凭据没有保存在服务器上，无法共享会员（请在设置里改为「保存在服务器」）',
+        'TA 还没有绑定该平台账号，无法共享会员（请先让对方在账户中心绑定）',
         'credential_not_on_server',
       );
     }

@@ -14,7 +14,7 @@ import { formatVipLabel } from '@/utils/format';
 import AppIcon from './AppIcon.vue';
 
 const props = defineProps<{ platform: Platform | null }>();
-const emit = defineEmits<{ (event: 'close'): void; (event: 'bound', mode: 'server' | 'local'): void }>();
+const emit = defineEmits<{ (event: 'close'): void; (event: 'bound'): void }>();
 
 const credentialStore = useCredentialStore();
 const toast = useToast();
@@ -29,7 +29,6 @@ const status = ref<BindStatus>('waiting');
 const message = ref('');
 const ticket = ref('');
 const profile = ref<AccountProfile | null>(null);
-const selectedMode = ref<'server' | 'local' | null>(null);
 
 const POLL_INTERVAL_MS = 2000;
 let timer: number | null = null;
@@ -101,7 +100,6 @@ async function start(): Promise<void> {
   step.value = 'loading';
   status.value = 'waiting';
   message.value = '';
-  selectedMode.value = null;
   try {
     const result = await credentialApi.startBind(props.platform, isQq.value ? loginType.value : undefined);
     qrImage.value = result.qrImage;
@@ -176,21 +174,13 @@ const overlayLines = computed(() => {
 });
 
 async function commit(): Promise<void> {
-  if (!selectedMode.value || !ticket.value) return;
+  if (!ticket.value) return;
   step.value = 'saving';
   try {
-    const result = await credentialApi.commitBind(ticket.value, selectedMode.value);
-    if (result.mode === 'local' && result.credential) {
-      await credentialStore.saveLocal(result.platform, result.credential.cookie, result.profile, result.credential.raw);
-    } else {
-      await credentialStore.refreshLists();
-    }
-    toast.success(
-      result.mode === 'server'
-        ? `${platformLabel.value} 已绑定，凭据加密保存到服务器`
-        : `${platformLabel.value} 已绑定，凭据只保存在本机`,
-    );
-    emit('bound', result.mode);
+    await credentialApi.commitBind(ticket.value);
+    await credentialStore.refreshLists();
+    toast.success(`${platformLabel.value} 已绑定，凭据加密保存到服务器`);
+    emit('bound');
     close();
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '保存失败');
@@ -306,7 +296,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <!-- 第二步：强制选择存储位置 -->
+        <!-- 第二步：确认账号并绑定 -->
         <template v-else>
           <div class="row" style="gap: 12px; margin: 16px 0 4px">
             <span class="avatar" style="width: 46px; height: 46px; background: linear-gradient(135deg, var(--brand-300), var(--brand-600))">
@@ -322,53 +312,17 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <span class="muted" style="font-size: 12px">
-                {{ platformLabel }}登录成功，请选择凭据保存在哪里
+                {{ platformLabel }}登录成功，凭据将加密保存到服务器
               </span>
             </div>
           </div>
-
-          <div class="mode-grid">
-            <button
-              type="button"
-              class="mode-card"
-              :class="{ 'is-selected': selectedMode === 'server' }"
-              @click="selectedMode = 'server'"
-            >
-              <AppIcon name="server" :size="22" />
-              <strong>保存在服务器</strong>
-              <span class="muted">
-                凭据经 AES-256-GCM 加密后入库，换设备、换浏览器都能直接用，无需重新扫码。
-              </span>
-            </button>
-            <button
-              type="button"
-              class="mode-card"
-              :class="{ 'is-selected': selectedMode === 'local' }"
-              @click="selectedMode = 'local'"
-            >
-              <AppIcon name="device" :size="22" />
-              <strong>仅保存在本机</strong>
-              <span class="muted">
-                凭据只写入浏览器 IndexedDB，请求时临时透传，服务器不落库、不记录；换设备需重新扫码。
-              </span>
-            </button>
-          </div>
-
-          <p class="muted" style="font-size: 12px; margin: 12px 0 0">
-            <AppIcon name="lock" :size="12" />
-            {{
-              selectedMode === 'local'
-                ? '已选择仅本机：服务器不会保存你的第三方登录态。'
-                : '已选择服务器保存：可在设置页随时解绑并删除。'
-            }}
-          </p>
 
           <div class="modal-actions">
             <button class="btn" type="button" @click="close()">稍后再说</button>
             <button
               class="btn btn-primary"
               type="button"
-              :disabled="!selectedMode || step === 'saving'"
+              :disabled="step === 'saving'"
               @click="commit"
             >
               {{ step === 'saving' ? '保存中…' : '确认绑定' }}
@@ -454,47 +408,5 @@ onBeforeUnmount(() => {
 
 .qr-loading {
   color: var(--brand-500);
-}
-
-.mode-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.mode-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 15px;
-  border-radius: var(--radius);
-  border: 1.5px solid var(--border);
-  background: var(--surface);
-  text-align: left;
-  transition: all 0.2s ease;
-}
-
-.mode-card span {
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.mode-card:hover {
-  border-color: var(--brand-300);
-  transform: translateY(-2px);
-}
-
-.mode-card.is-selected {
-  border-color: var(--brand-500);
-  background: linear-gradient(135deg, rgba(var(--brand-rgb), 0.16), rgba(var(--brand-rgb), 0.08));
-  box-shadow: 0 12px 26px -18px var(--brand-500);
-}
-
-@media (max-width: 560px) {
-  .mode-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

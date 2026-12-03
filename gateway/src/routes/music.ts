@@ -128,7 +128,7 @@ export async function registerMusicRoutes(app: FastifyInstance): Promise<void> {
     const shareMode: 'auto' | 'shared' | 'own' =
       shareModeRaw === 'shared' || shareModeRaw === 'own' ? shareModeRaw : 'auto';
 
-    const cookie = await resolveCookie(request, platform, user.id);
+    const cookie = await resolveCookie(platform, user.id);
 
     /*
      * 先解析一次：拿不到地址时立刻报错（而不是让播放器静默失败），同时预热流地址缓存。

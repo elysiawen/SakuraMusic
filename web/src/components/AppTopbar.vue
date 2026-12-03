@@ -90,9 +90,7 @@ function goBack(): void {
 const modeSummary = computed(() => {
   const total = credentials.boundPlatforms.length;
   if (total === 0) return '未绑定第三方账号';
-  const serverCount = credentials.serverItems.length;
-  const localCount = credentials.localItems.length;
-  return `已绑定 ${total} 个账号 · 服务器 ${serverCount} / 本机 ${localCount}`;
+  return `已绑定 ${total} 个账号`;
 });
 
 function submit(): void {
@@ -104,15 +102,9 @@ function submit(): void {
 }
 
 async function logout(): Promise<void> {
-  // 先记下有没有「仅本机」凭据：退出会连它们一起清掉，提示里要讲清楚，
-  // 否则用户下次进来发现又要重新扫码，会以为出了 bug。
-  const hadLocalCredential = credentials.boundPlatforms.some(
-    (platform) => credentials.modeByPlatform[platform] === 'local',
-  );
-
   await auth.logout();
   menuOpen.value = false;
-  toast.info(hadLocalCredential ? '已退出登录，本机保存的第三方凭据也已清除' : '已退出登录');
+  toast.info('已退出登录');
   void router.push({ name: 'login' });
 }
 </script>

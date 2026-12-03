@@ -7,7 +7,7 @@
  *
  * 因此这里的接口**不允许匿名**：没绑账号就直接拒绝。原因见 requireCookie。
  */
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { badRequest } from '../lib/errors';
 import { PLATFORM_LABEL, isPlatform, type Platform } from '../upstream/types';
 import * as netease from '../upstream/netease';
@@ -28,12 +28,8 @@ function assertPlatform(value: string): Platform {
  * 匿名账号名下的数据，QQ 那边也会按请求里的 uin 回一份别人的公开歌单 —— 结果就是
  * 用户看到一份跟自己无关的「我喜欢的音乐」，还以为是同步出了问题。宁可不给。
  */
-async function requireCookie(
-  request: FastifyRequest,
-  platform: Platform,
-  userId: string,
-): Promise<string> {
-  const credential = await resolveCredential(request, platform, userId);
+async function requireCookie(platform: Platform, userId: string): Promise<string> {
+  const credential = await resolveCredential(platform, userId);
   if (!credential) {
     throw badRequest(
       `尚未绑定${PLATFORM_LABEL[platform]}账号，绑定后才能查看它在平台上的收藏与歌单`,
@@ -57,7 +53,7 @@ export async function registerPlatformRoutes(app: FastifyInstance): Promise<void
     async (request) => {
       const user = await requireUser(request);
       const platform = assertPlatform(request.params.platform);
-      const cookie = await requireCookie(request, platform, user.id);
+      const cookie = await requireCookie(platform, user.id);
       const { page, limit } = paging(request.query);
 
       if (platform === 'qq') {
@@ -83,7 +79,7 @@ export async function registerPlatformRoutes(app: FastifyInstance): Promise<void
   app.get<{ Params: { platform: string } }>('/api/platform/:platform/playlists', async (request) => {
     const user = await requireUser(request);
     const platform = assertPlatform(request.params.platform);
-    const cookie = await requireCookie(request, platform, user.id);
+    const cookie = await requireCookie(platform, user.id);
 
     if (platform === 'qq') return { items: await qq.userPlaylists(cookie) };
 
@@ -103,7 +99,7 @@ export async function registerPlatformRoutes(app: FastifyInstance): Promise<void
     async (request) => {
       const user = await requireUser(request);
       const platform = assertPlatform(request.params.platform);
-      const cookie = await requireCookie(request, platform, user.id);
+      const cookie = await requireCookie(platform, user.id);
       const collected = await platformImport.collectPlaylist(platform, cookie, request.params.id);
       if (collected.items.length === 0) {
         throw badRequest(
@@ -121,7 +117,7 @@ export async function registerPlatformRoutes(app: FastifyInstance): Promise<void
     async (request) => {
       const user = await requireUser(request);
       const platform = assertPlatform(request.params.platform);
-      const cookie = await requireCookie(request, platform, user.id);
+      const cookie = await requireCookie(platform, user.id);
       const collected = await platformImport.collectFavorites(platform, cookie);
       if (collected.items.length === 0) {
         throw badRequest('这个账号还没有收藏歌曲', 'empty_favorites');

@@ -21,7 +21,7 @@
 >   → [3.5](#35-音频播放)
 > - VIP 歌曲用谁的会员由用户按平台选择：`shareMode` = `auto`（自动）/ `shared`（优先借来的）/ `own`（仅自己），
 >   见 [3.8 会员共享](#38-会员共享)
-> - **只有「服务器保存」的凭据能分享**：网关必须能自己拿到 cookie 才能代取流，「仅本机」物理上做不到。
+> - **凭据统一加密保存在服务端**：网关要用供方的 cookie 代受方取流，因此未绑定或未在服务端保存凭据时返回 `credential_not_on_server`。
 > - 新接口见 [3.8 会员共享](#38-会员共享)。
 
 > **2026-11-17** —— **QQ 上游 SDK 升到 `qqmusic-api-python==0.9.0`**（原 `0.8.2`），网关与客户端契约不变：
@@ -66,7 +66,7 @@
 >
 > - **档位从 4 档扩到 7 档**：新增 `spatial`（高清臻音）、`master`（超清母带）、`surround`（沉浸环绕声）。
 >   两个平台都有这三档，但**都需要对应等级的会员**；`hires`（Hi-Res）**只有网易云有**，QQ 的最高档直接是母带。
->   取值与各平台对应关系 → [1.4 其它约定](#14-其它约定)
+>   取值与各平台对应关系 → [1.3 其它约定](#13-其它约定)
 > - **`UnifiedTrack` 多了 3 个字段**：`qualities`（这首歌**实际有的**档位，别再把没有的列出来打灰）、
 >   `qualitySizes`（各档文件大小）、`qualitiesComplete`（清单是否完整，`false` 时补一次单曲详情就齐了）
 >   → [§2.1](#2-数据类型)
@@ -164,31 +164,7 @@
 其它 401 不算会话失效：`invalid_credentials`（密码错误）由登录页提示，
 `stream_token_invalid`（播放地址过期）由播放逻辑自行处理。
 
-### 1.2 「仅本机」凭据透传（重要）
-
-用户绑定第三方账号时可以选择把凭据**存在服务器**（加密入库）或**仅存在本地**。选择「仅本机」时，凭据不会到达服务器，因此**客户端必须在每次音乐类请求上带上它**：
-
-```http
-X-Sakura-Credential: <base64url(JSON)>
-```
-
-解码后是一个「平台 → Cookie 字符串」的对象：
-
-```json
-{ "netease": "MUSIC_U=xxx; __csrf=yyy", "qq": "musicid=123; musickey=zzz" }
-```
-
-规则：
-
-- 值 = `base64url(JSON.stringify(map))`，**不带 `=` 补齐**（与 Node 的 `Buffer.from(x, 'base64url')` 一致）。
-- 只需包含该用户选择的「仅本机」平台；缺省平台会回落到服务器上的凭据。
-- **本机凭据优先级高于服务器凭据**——用户选了「仅本机」，就绝不会使用服务器上那份。
-- 该头仅在内存中参与转发，网关**不落库、不写日志**。
-- 头部解析失败时按「未提供」处理，不会报错。
-- 需要它的接口：`/api/search`、`/api/track/*`（含歌词）、`/api/play/resolve`、`/api/artist/*`、`/api/album/*`、`/api/toplists`、`/api/toplist/*`、`/api/collection/*`、`/api/discover/feed`、`/api/credentials/:platform/status`、`/api/credentials/:platform/refresh`。
-  （音乐库 `/api/playlists`、`/api/favorites`、`/api/history` 不访问上游，不需要它。）
-
-### 1.3 错误格式
+### 1.2 错误格式
 
 所有错误统一为：
 
@@ -199,8 +175,9 @@ X-Sakura-Credential: <base64url(JSON)>
 - `code`：稳定的机器可读标识。
 - `message`：面向用户的中文文案，可直接展示。
 - **非预期**的服务端异常（未被识别的 5xx）会被脱敏成「服务器开小差了，请稍后再试」，真实原因只进服务端日志；而业务错误（如 `upstream_error`）**会保留具体原因**，便于前端提示与排障。
+- **限流**：登录、注册、创建扫码二维码按客户端 IP 限流；超过限制返回 `429`，`code` 为 `rate_limited`，`message` 可直接展示给用户。
 
-### 1.4 其它约定
+### 1.3 其它约定
 
 | 项目 | 约定 |
 |---|---|
@@ -209,7 +186,7 @@ X-Sakura-Credential: <base64url(JSON)>
 | 分页 | `page` 从 **1** 开始；`limit` 有各自上限，越界会被夹到合法区间（不报错） |
 | 平台标识 | `netease`（网易云）/ `qq`（QQ 音乐），出现在很多字段里 |
 | 音质 | `standard` / `high` / `lossless` / `hires` / `spatial` / `master` / `surround`。两家的叫法不同：QQ 是「标准品质 / HQ 高品质 / SQ 无损品质 / — / 臻品音质 / 臻品母带 4.0 / 臻品全景声」，网易云是「标准 / 极高 / 无损 / Hi-Res / 高清臻音 / 超清母带 / 沉浸环绕声」。两家各只有其中几档：`hires` 只有网易云有；后三档两边都有，但都需要对应等级的会员，等级不够时自动降级 |
-| CORS | 仅 `WEB_ORIGIN` 白名单内的来源可用，且 `Access-Control-Allow-Credentials: true`；允许的方法 `GET,POST,PATCH,DELETE,OPTIONS`，允许的请求头 `Content-Type, X-Sakura-Credential, Range` |
+| CORS | 仅 `WEB_ORIGIN` 白名单内的来源可用，且 `Access-Control-Allow-Credentials: true`；允许的方法 `GET,POST,PUT,PATCH,DELETE,OPTIONS`，允许的请求头 `Content-Type, X-Sakura-Client, Range` |
 | 404 | 未匹配到路由时返回 `{"error":{"code":"not_found","message":"接口不存在：GET /api/xxx"}}` |
 
 ---
@@ -260,7 +237,7 @@ X-Sakura-Credential: <base64url(JSON)>
 | `sources[].mid` | string? | QQ 音乐歌曲 mid |
 | `sources[].numericId` | string? | QQ 音乐数字 ID（部分写操作需要） |
 | `vip` | boolean? | 是否付费/会员专享 |
-| `qualities` | `Quality[]`? | 这首歌**实际有的**档位（不是 [1.4](#14-其它约定) 里那个全量枚举）。客户端应当**只列这里出现的档位**，别把没有的列出来打灰。缺省 = 不知道，此时按全量列 |
+| `qualities` | `Quality[]`? | 这首歌**实际有的**档位（不是 [1.3](#13-其它约定) 里那个全量枚举）。客户端应当**只列这里出现的档位**，别把没有的列出来打灰。缺省 = 不知道，此时按全量列 |
 | `qualitySizes` | object? | 各档的文件大小（字节），键同 `qualities`；缺省 = 不知道（不要当成 0 字节显示） |
 | `qualitiesComplete` | boolean? | `qualities` 是否**完整**。QQ 曲目一拿到就完整；网易云的搜索与歌单只带基础档，高级档要单曲详情才知道 —— 此时为 `false`，客户端可在播放时补一次 `GET /api/track/:platform/:id`（返回的 `qualities` 是完整的） |
 | `playedAt` | string? | 仅播放历史里出现 |
@@ -414,7 +391,6 @@ X-Sakura-Credential: <base64url(JSON)>
 {
   "platform": "qq",
   "platformLabel": "QQ 音乐",
-  "mode": "server",
   "profile": { "nickname": "QQ 音乐用户 1580115937", "userId": "1580115937" },
   "status": "active",
   "lastError": null,
@@ -611,7 +587,7 @@ X-Sakura-Credential: <base64url(JSON)>
 ```
 POST /api/bind/start  →  拿到二维码图与 identifier
 GET  /api/bind/poll   →  轮询直到 status=success，拿到 ticket 与 profile
-POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
+POST /api/bind/commit →  只提交 ticket，完成绑定（凭据统一加密存入服务端）
 ```
 
 > 本节各接口返回的 `profile` 就是 [§2](#2-数据类型) 的 `AccountProfile`，**账号级会员标识就在里面**：
@@ -671,27 +647,21 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 - **建议轮询间隔**：1.5–2 秒。
 - `ticket` 有效期 5 分钟，只能使用一次。
 
-#### `POST /api/bind/commit` — 提交存储方式
+#### `POST /api/bind/commit` — 提交绑定结果
 
 - **认证**：是
-- **Body**：`{ "ticket": "...", "mode": "server" | "local" }`（`mode` 缺省或非法值都按 `server` 处理）
+- **Body**：`{ "ticket": "..." }`
 - **响应**
 
 ```json
 {
   "platform": "qq",
-  "mode": "local",
-  "profile": { "nickname": "..." },
-  "credential": { "cookie": "musicid=...; musickey=...", "raw": { "musicid": "..." } }
+  "profile": { "nickname": "..." }
 }
 ```
 
-| 模式 | `credential` 字段 |
-|---|---|
-| `server` | **不返回**（已加密入库，客户端不必也不该持有） |
-| `local` | 返回 `cookie`，以及 QQ 音乐专有的 `raw`（用于之后刷新凭据） |
-
-> `local` 模式客户端必须自行安全保存：后续每次请求都要通过 `X-Sakura-Credential` 回传。
+> 凭据统一加密保存在服务端（AES-GCM 入库），客户端不需要、也不应持有任何凭据。
+> `ticket` 有效期 5 分钟、只能使用一次，过期或重复使用返回 `400 bind_ticket_expired`。
 
 #### `DELETE /api/bind/session` — 释放扫码会话
 
@@ -700,47 +670,33 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 - **响应**：`{ "ok": true }`
 - **用途**：用户关闭弹窗时调用。手机端扫码会立刻断开 MQTT 长连接，不必空耗到超时。
 
-#### `GET /api/credentials` — 已保存的凭据列表
+#### `GET /api/credentials` — 服务端保存的凭据列表
 
 - **认证**：是
 - **响应**：`{ "items": ServerCredential[] }`
-- **注意**：**只包含「存服务器」的凭据**；「仅本机」的凭据服务器根本不知道其存在，需要客户端自己在本地记录。
+- **注意**：返回的全是**服务端保存的凭据**（AES-GCM 加密入库）；未绑定任何平台时 `items` 为空数组。
 
 #### `DELETE /api/credentials/:platform` — 解绑
 
 - **认证**：是
 - **路径参数**：`platform` ∈ `netease` / `qq`
 - **响应**：`{ "ok": true }`
-- **注意**：只删除服务器上的凭据；若该用户是「仅本机」模式，需客户端自行删除本地记录。
+- **注意**：只删除服务端保存的凭据；客户端不需要另行清理本地凭据。
 
 #### `POST /api/credentials/:platform/refresh` — 刷新凭据
 
 - **认证**：是
-- **响应**（按凭据存放位置分两种形态）
-
-服务器模式：
+- **响应**
 
 ```json
-{ "mode": "server", "valid": true, "profile": { "nickname": "..." } }
-{ "mode": "server", "valid": false, "message": "上游没有换出新凭据，请重新扫码登录" }
-{ "mode": "server", "valid": false, "message": "该平台尚未在服务器保存凭据" }
-```
-
-本机模式（从请求头的本机凭据刷新，并把**新凭据回传**，客户端必须覆盖保存）：
-
-```json
-{
-  "mode": "local",
-  "valid": true,
-  "profile": { "nickname": "..." },
-  "credential": { "cookie": "musicid=...; musickey=...", "raw": { "musicid": "..." } }
-}
-{ "mode": "local", "valid": false, "message": "刷新失败，请重新扫码登录" }
+{ "valid": true, "profile": { "nickname": "..." } }
+{ "valid": false, "message": "上游没有换出新凭据，请重新扫码登录" }
+{ "valid": false, "message": "该平台尚未在服务器保存凭据" }
 ```
 
 - **注意**：
-  - **只有 QQ 音乐支持真正刷新**（`musickey` 有有效期，网关在服务器模式下也会在过期前自动刷新）。
-  - 网易云没有刷新接口，本机模式下只会把原 cookie 回传、`valid: true`；服务器模式下仅校验一次当前凭据。
+  - **只有 QQ 音乐支持真正刷新**（`musickey` 有有效期，网关在过期前会自动刷新）。
+  - 网易云没有刷新接口，仅校验一次服务端保存的当前凭据。
   - **上游没换出新凭据时一律 `valid: false`**，绝不会把旧凭据当刷新结果交回去报「成功」——
     客户端据此提示重新扫码即可（两种失败文案不同：库里没凭据 vs 有凭据但上游不认）。
 
@@ -755,7 +711,7 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 { "bound": false, "valid": false }                                    // 未绑定
 ```
 
-> 判断前会先决议用哪份凭据（本机优先）。网易云会顺手带回 `profile`（含昵称与头像 URL）。
+> 判断前会读取服务端保存的凭据。网易云会顺手带回 `profile`（含昵称与头像 URL）。
 >
 > QQ 的 `valid` 来自上游 `/login/check_expired`（它把布尔折进信封：过期 → `code=-1`，正常 → `code=0`，
 > 网关显式读 `code` 判定），**不是**读完整个凭据就算。注意：上游不可达时（网络抖动、限流、上游没起）
@@ -968,7 +924,7 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 |---|---|---|
 | `platform` | string | 必填，取 `track.sources[i].platform` |
 | `id` | string | 必填，取 `track.sources[i].id` |
-| `quality` | string | 缺省 `high`，取值见 [1.4](#14-其它约定) |
+| `quality` | string | 缺省 `high`，取值见 [1.3](#13-其它约定) |
 | `vip` | boolean | 可选，取 `track.vip`（这首歌是不是会员专享）。**只影响「要不要借用别人分享的会员」**；缺省时网关会补查一次歌曲详情来判断 |
 | `shareMode` | string | 可选，VIP 歌曲用谁的会员：`auto`（缺省，自己播不了才借）/ `shared`（优先借来的，借不到才用自己的）/ `own`（从不借用）。普通歌曲不受影响，永远用自己的凭据 |
 
@@ -1180,8 +1136,8 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 
 前提与边界：
 
-- **只有「服务器保存」的凭据能分享**。网关要用供方的 cookie 代受方取流，
-  「仅本机」模式下 cookie 只存在于供方浏览器，物理上拿不到 → 生成分享码时返回 `400 credential_not_on_server`。
+- **凭据统一加密保存在服务端**。网关要用供方的 cookie 代受方取流，
+  未绑定或未在服务端保存凭据时 → 生成分享码时返回 `400 credential_not_on_server`。
 - **只有 VIP 歌曲会借用**：普通歌曲一律用登录用户自己的凭据。
   VIP 歌曲具体用谁的，由客户端按平台的偏好 `shareMode` 决定：
   `auto`（缺省，自己播不了/只能试听才借）/ `shared`（优先借来的）/ `own`（从不借用）
@@ -1292,7 +1248,7 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 几个必须理解的背景：
 
 1. **不能直连上游音频地址**。两个平台的 CDN 都有 Referer 防盗链，浏览器/客户端直接请求会 `403`，必须经网关转发（网关会补 `Referer` 与 `User-Agent`）。
-2. **`<audio src>` 无法自定义请求头**，所以「仅本机」模式的凭据没法在流请求上传递。因此设计成：先用一次带鉴权的 `play/resolve` 把凭据**封装进自加密令牌**，后续流请求只凭令牌即可。
+2. **`<audio src>` 无法自定义请求头**，无法在流请求上直接携带鉴权信息。因此设计成：先用一次带鉴权的 `play/resolve` 把凭据**封装进自加密令牌**，后续流请求只凭令牌即可。
 3. **令牌有效期 10 分钟**，但 `resolve` 里解析出的上游地址有 **5 分钟**内存缓存（按 平台+歌曲+音质+凭据指纹 缓存），所以拖进度条不会反复打上游。
 4. **音质降级**：请求的音质不可用时，网关会自动逐级降低（如 `hires → lossless → exhigh → standard`，QQ 是 `file_type` 12/7/13 那条链），尽量让歌能放出来；网易云在全都无权限时才回退到试听片段并置 `trial: true`。高级三档（`spatial` / `master` / `surround`，QQ 叫臻品音质 / 臻品母带 / 臻品全景声，网易云叫高清臻音 / 超清母带 / 沉浸环绕声）需要对应等级的会员，拿不到地址时会落到无损或 Hi-Res，不会直接失败。
 
@@ -1329,8 +1285,7 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 1. POST /api/auth/register 或 /api/auth/login   → 保存 Cookie
 2. GET  /api/auth/me                            → 确认登录态、拿统计
 3. POST /api/bind/start → 轮询 /api/bind/poll → POST /api/bind/commit
-   ├─ mode=server：什么都不用管
-   └─ mode=local ：安全保存 credential.cookie，并记住「该平台要透传」
+   └─ 提交 ticket 即可；凭据统一加密保存在服务端，客户端不需要保存任何凭据
 4. GET  /api/search?keyword=xxx&type=song       → 展示列表
 5. POST /api/play/resolve                       → 拿代理地址
 6. 用播放器打开 {gateway}{url}，支持 Range
@@ -1338,14 +1293,14 @@ POST /api/bind/commit →  提交「存服务器 / 仅本机」，完成绑定
 
 ### 6.2 容易踩的点
 
-- **`X-Sakura-Credential` 只在「仅本机」模式需要**，但一旦需要，就必须每个音乐类请求都带，否则会出现「明明绑定了却只能听试听」。
+- **客户端不需要在请求里携带任何凭据**：凭据统一加密保存在服务端，网关按当前登录用户自动注入；没绑定对应平台时才会出现「只能听试听」。
 - **`url` 是相对路径**，别忘了拼网关地址。
 - **搜索的三个非当前类型数组始终存在**，按 `type` 取用即可，不要假设字段缺失。
 - **`platforms[].count` 是合并前的条数**，与 `items.length` 不一定相等。
 - **歌手/专辑需要用 `sources` 渲染入口**：`artist.id` 只在对应平台的详情接口里有效，跨平台会把 ID 拼错。
 - **`/api/auth/me` 未登录返回 200 + null**，不要拿它当鉴权探针（用业务接口的 401 判断）。
 - **改密码会踢掉所有设备**，包括当前这台。
-- **QQ 音乐的 `musickey` 会过期**：服务器模式网关注意在过期前自动刷新；本机模式需要客户端自己调 `refresh` 并**覆盖保存**返回的新凭据。
+- **QQ 音乐的 `musickey` 会过期**：网关会在过期前自动刷新；刷新失败时客户端引导重新扫码即可。
 - **`/api/stream` 请求不要带 Cookie**（也不需要），它只认 `t`。
 - **想省服务器带宽就用 `direct`**：`play/resolve` 返回两条路，直连省掉全部音频流量；但**判断权必须在客户端**（上游签名可能绑定请求 IP，服务器探测通过不等于客户端能通过），所以直连失败务必自动回退到 `url`。
 

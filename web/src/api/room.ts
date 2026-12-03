@@ -303,7 +303,7 @@ export const roomApi = {
    *
    * 解析在**服务端**完成：它拿权益提供方存在服务器上的凭据去换 CDN 直链，
    * 受方只拿到一条地址，全程不接触任何凭据。
-   * 对方用的是「仅本机」凭据时服务端根本拿不到，会返回 `credential_not_on_server`。
+   * 对方没有把该平台凭据保存在服务器上时，服务端拿不到，会返回 `credential_not_on_server`。
    */
   fetchSource: (input: {
     deviceId: string;

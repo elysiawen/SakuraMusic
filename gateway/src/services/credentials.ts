@@ -1,13 +1,10 @@
 /**
  * 凭据保险库。
  *
- * 两种存储模式共用同一条请求链路：
- *  - 「存服务器」：AES-256-GCM 加密后写入 credentials 表，解密后注入上游 `Cookie` 头。
- *  - 「仅本机」：浏览器把凭据放在 `x-sakura-credential` 请求头里随请求透传，
- *    网关只在内存中转发，不落库、不写日志。
+ * 第三方平台凭据只保存在服务端：AES-256-GCM 加密后写入 credentials 表，
+ * 解密后注入上游 `Cookie` 头。客户端不再保存、也不再透传任何平台凭据。
  */
-import type { FastifyRequest } from 'fastify';
-import { config, CREDENTIAL_HEADER } from '../config';
+import { config } from '../config';
 import { execute, one, query } from '../db';
 import { open, seal } from '../lib/crypto';
 import { badRequest } from '../lib/errors';
@@ -35,29 +32,7 @@ export interface StoredCredentialRow {
 export interface ResolvedCredential {
   platform: Platform;
   cookie: string;
-  source: 'server' | 'local';
   profile?: AccountProfile;
-}
-
-/* --------------------------- 本机凭据透传 --------------------------- */
-
-export type LocalCredentialMap = Partial<Record<Platform, string>>;
-
-/** 解析前端透传的本机凭据头；格式为 base64url(JSON)。 */
-export function readLocalCredentials(request: FastifyRequest): LocalCredentialMap {
-  const raw = request.headers[CREDENTIAL_HEADER];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value) return {};
-  try {
-    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Record<string, unknown>;
-    const result: LocalCredentialMap = {};
-    for (const [key, item] of Object.entries(parsed)) {
-      if (isPlatform(key) && typeof item === 'string' && item) result[key] = item;
-    }
-    return result;
-  } catch {
-    return {};
-  }
 }
 
 /* ------------------------------ 服务端 ------------------------------ */
@@ -227,18 +202,12 @@ export async function refreshServerCredential(
 /* --------------------------- 统一解析入口 --------------------------- */
 
 /**
- * 解析本次请求应使用的平台凭据。
- * 本机凭据优先级高于服务端凭据，符合“我选了仅本机，就别用服务器上的”预期。
+ * 解析本次请求应使用的平台凭据：只看服务端保存的那一份。
  */
 export async function resolveCredential(
-  request: FastifyRequest,
   platform: Platform,
   userId?: string,
 ): Promise<ResolvedCredential | null> {
-  const local = readLocalCredentials(request)[platform];
-  if (local) {
-    return { platform, cookie: local, source: 'local' };
-  }
   if (!userId) return null;
 
   const bundle = await loadServerBundle(userId, platform);
@@ -248,22 +217,21 @@ export async function resolveCredential(
     try {
       const refreshed = await refreshServerCredential(userId, platform);
       if (refreshed) {
-        return { platform, cookie: refreshed.cookie, source: 'server', profile: refreshed.profile };
+        return { platform, cookie: refreshed.cookie, profile: refreshed.profile };
       }
     } catch {
       // 刷新失败时退回旧凭据，让上游自己决定是否鉴权失败。
     }
   }
 
-  return { platform, cookie: bundle.cookie, source: 'server', profile: bundle.profile };
+  return { platform, cookie: bundle.cookie, profile: bundle.profile };
 }
 
 /**
  * 取某个用户**存在服务器上**的凭据，完全不看请求头。
  *
  * 会员共享靠它：受方要用供方的会员，就意味着服务端必须能自己拿供方的凭据去换地址。
- * 「仅本机」模式的凭据只存在于那台浏览器里，网关根本拿不到——这不是保守限制，
- * 是物理上做不到。所以那种情况下共享直接不可用，返回 `null` 让调用方说清楚。
+ * 凭据现在只保存在服务端，只要能取到那一行就一定拿得到。
  */
 export async function loadStoredCookie(userId: string, platform: Platform): Promise<string | null> {
   const bundle = await loadServerBundle(userId, platform);
@@ -282,10 +250,9 @@ export async function loadStoredCookie(userId: string, platform: Platform): Prom
 
 /** 便捷方法：只取 Cookie 字符串或 null。 */
 export async function resolveCookie(
-  request: FastifyRequest,
   platform: Platform,
   userId?: string,
 ): Promise<string | null> {
-  const resolved = await resolveCredential(request, platform, userId);
+  const resolved = await resolveCredential(platform, userId);
   return resolved?.cookie ?? null;
 }

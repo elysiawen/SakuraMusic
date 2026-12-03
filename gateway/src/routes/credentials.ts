@@ -14,7 +14,7 @@ function assertPlatform(value: string): Platform {
 }
 
 export async function registerCredentialRoutes(app: FastifyInstance): Promise<void> {
-  /** 服务端已保存的凭据列表（「仅本机」模式的凭据不在其中）。 */
+  /** 服务端已保存的凭据列表。 */
   app.get('/api/credentials', async (request) => {
     const user = await requireUser(request);
     const items = await vault.listServerCredentials(user.id);
@@ -22,7 +22,6 @@ export async function registerCredentialRoutes(app: FastifyInstance): Promise<vo
       items: items.map((item) => ({
         platform: item.platform,
         platformLabel: PLATFORM_LABEL[item.platform],
-        mode: 'server' as const,
         profile: item.profile,
         status: item.status,
         lastError: item.last_error,
@@ -48,13 +47,12 @@ export async function registerCredentialRoutes(app: FastifyInstance): Promise<vo
     },
   );
 
-  /** 提交存储模式选择：server 落库加密保存，local 仅回传浏览器。 */
-  app.post<{ Body: { ticket?: string; mode?: string } }>('/api/bind/commit', async (request) => {
+  /** 提交扫码绑定结果：凭据统一加密入库。 */
+  app.post<{ Body: { ticket?: string } }>('/api/bind/commit', async (request) => {
     const user = await requireUser(request);
     const ticket = String(request.body?.ticket ?? '');
-    const mode = request.body?.mode === 'local' ? 'local' : 'server';
     if (!ticket) throw badRequest('缺少绑定凭据');
-    return bind.commitBind(user.id, ticket, mode);
+    return bind.commitBind(user.id, ticket);
   });
 
   /** 释放扫码会话（手机端扫码会立刻断开 MQTT 长连接，不必空耗到超时）。 */
@@ -89,45 +87,29 @@ export async function registerCredentialRoutes(app: FastifyInstance): Promise<vo
   /** 手动刷新凭据（QQ 音乐返回新凭据；网易云无刷新接口，仅校验当前状态）。 */
   app.post<{ Params: { platform: string } }>('/api/credentials/:platform/refresh', async (request) => {
     const user = await requireUser(request);
+    const platform = assertPlatform(request.params.platform);
 
-    // 「仅本机」模式：用请求头里的凭据刷新，并把新凭据回传浏览器。
-    const local = vault.readLocalCredentials(request);
-    const platformParam = assertPlatform(request.params.platform);
-    if (local[platformParam]) {
-      if (platformParam !== 'qq') {
-        return { mode: 'local' as const, valid: true, credential: { cookie: local[platformParam] } };
-      }
-      const refreshed = await qq.refreshCredential(local[platformParam] as string);
-      if (!refreshed) {
-        return { mode: 'local' as const, valid: false, message: '刷新失败，请重新扫码登录' };
-      }
-      const cookie = qq.buildQqCookie(refreshed);
-      const profile = await qq.loginProfile(cookie).catch(() => ({ nickname: 'QQ 音乐用户' }));
-      return { mode: 'local' as const, valid: true, profile, credential: { cookie, raw: refreshed } };
-    }
-
-    const refreshed = await vault.refreshServerCredential(user.id, platformParam);
+    const refreshed = await vault.refreshServerCredential(user.id, platform);
     if (!refreshed) {
       /*
        * 两种失败要分开说，否则用户不知道该去绑定还是该重新扫码：
        *  - 库里没有凭据 → 让他去绑定；
        *  - 有凭据但上游没换出新的 → 只能重新扫码（凭据本身已经不被承认）。
        */
-      const bound = await vault.hasServerCredential(user.id, platformParam);
+      const bound = await vault.hasServerCredential(user.id, platform);
       return {
-        mode: 'server' as const,
         valid: false,
         message: bound ? '上游没有换出新凭据，请重新扫码登录' : '该平台尚未在服务器保存凭据',
       };
     }
-    return { mode: 'server' as const, valid: true, profile: refreshed.profile };
+    return { valid: true, profile: refreshed.profile };
   });
 
   /** 校验当前凭据是否仍然可用。 */
   app.get<{ Params: { platform: string } }>('/api/credentials/:platform/status', async (request) => {
     const user = await requireUser(request);
     const platform = assertPlatform(request.params.platform);
-    const cookie = await vault.resolveCookie(request, platform, user.id);
+    const cookie = await vault.resolveCookie(platform, user.id);
     if (!cookie) return { bound: false, valid: false };
 
     if (platform === 'qq') {
@@ -143,12 +125,7 @@ export async function registerCredentialRoutes(app: FastifyInstance): Promise<vo
       /*
        * 上游说这份凭据不被认 —— 先别急着报失效，刷新一次再说：能换出一份可用的就自愈了，
        * 换不出来再如实报失效（前端会提示重新扫码）。
-       *
-       * 「仅本机」模式的凭据不在服务器上，这里不能替它刷新（前端拿着凭据头去调 /refresh 更合适）。
        */
-      const isLocal = Boolean(vault.readLocalCredentials(request)[platform]);
-      if (isLocal) return { bound: true, valid: false };
-
       const refreshed = await vault.refreshServerCredential(user.id, platform).catch(() => null);
       if (!refreshed) return { bound: true, valid: false };
       const stillExpired = await qq.checkExpired(refreshed.cookie).catch(() => true);

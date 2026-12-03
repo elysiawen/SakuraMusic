@@ -28,8 +28,7 @@ create table if not exists sessions (
 );
 create index if not exists sessions_user_idx on sessions (user_id);
 
--- 服务端保存的第三方凭据（AES-256-GCM 加密）。
--- “仅本机”模式不会写入本表，凭据只存在于浏览器 IndexedDB。
+-- 第三方凭据统一加密保存在本表（AES-256-GCM）。
 create table if not exists credentials (
   id              bigserial   primary key,
   user_id         bigint      not null references users(id) on delete cascade,

@@ -196,7 +196,6 @@ export interface AlbumDetail {
 export interface ServerCredential {
   platform: Platform;
   platformLabel: string;
-  mode: 'server';
   profile: AccountProfile;
   status: string;
   lastError: string | null;
@@ -446,9 +445,7 @@ export interface BindPollResult {
 
 export interface BindCommitResult {
   platform: Platform;
-  mode: 'server' | 'local';
   profile: AccountProfile;
-  credential?: { cookie: string; raw?: Record<string, unknown> };
 }
 
 export interface Playlist {

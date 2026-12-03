@@ -2,8 +2,8 @@
  * 扫码绑定流程。
  *
  * 流程设计：扫码成功的那一刻先不落库，而是把凭据暂存在进程内存里并返回一个 ticket，
- * 由前端强制用户选择「存服务器」还是「仅本机」，再调用提交接口。
- * 这样既满足“每次都问用户”的产品要求，也避免凭据在未确认前就进入数据库。
+ * 客户端随后用这个 ticket 调用提交接口。提交时凭据统一加密写入数据库（只保存在服务端），
+ * 既避免凭据在用户确认前就进入数据库，也不再把明文凭据交给客户端。
  */
 import { randomBytes } from 'node:crypto';
 import { badRequest, upstreamError } from '../lib/errors';
@@ -91,7 +91,7 @@ export interface BindPollResult {
   platform: Platform;
   status: BindStatus;
   message?: string;
-  /** 扫码成功后返回，用于提交存储模式选择。 */
+  /** 扫码成功后返回，用于提交绑定结果。 */
   ticket?: string;
   profile?: CredentialBundle['profile'];
 }
@@ -189,50 +189,32 @@ function stage(
 
 export interface CommitResult {
   platform: Platform;
-  mode: 'server' | 'local';
   profile: CredentialBundle['profile'];
-  /** 「仅本机」模式回传凭据，由浏览器自行保存；服务端模式不回传。 */
-  credential?: { cookie: string; raw?: Record<string, unknown> };
 }
 
 /**
- * 提交存储模式选择：
- *  - `server`：加密写入数据库，后续由网关自动注入；
- *  - `local`：仅把凭据回传给浏览器，服务端不留痕。
+ * 提交扫码绑定结果：凭据统一加密写入数据库，后续由网关自动注入。
  */
-export async function commitBind(
-  userId: string,
-  ticket: string,
-  mode: 'server' | 'local',
-): Promise<CommitResult> {
+export async function commitBind(userId: string, ticket: string): Promise<CommitResult> {
   sweep();
   const item = pending.get(ticket);
   if (!item) throw badRequest('绑定会话已过期，请重新扫码', 'bind_ticket_expired');
   pending.delete(ticket);
 
-  if (mode === 'server') {
-    /*
-     * 绕过「解绑」直接重新绑定时，旧凭据会被覆盖。此时必须把该平台的会员共享撤掉，
-     * 否则既有的授权会悄悄指向新账号（受方以为还在借旧账号的会员）。
-     * 正常 UI 不会走到这里：已绑定后只提供「刷新 / 解绑」，不会再出现扫码绑定。
-     *
-     * 顺序是「先写新凭据、再撤授权」：`claimInvite` 会对凭据行加 `for share` 锁，
-     * 这样无论领取发生在写入前还是写入后，最后那一步删除都能把它建立的授权一起清掉；
-     * 反过来（先撤后写）会留下一个「撤完共享、还没写新凭据」的窗口，
-     * 恰好在这时领取的授权会指向随后的新账号。
-     */
-    const existed = await hasServerCredential(userId, item.platform).catch(() => true);
-    await saveServerCredential(userId, item.bundle);
-    if (existed) await revokePlatformShares(userId, item.platform);
-    return { platform: item.platform, mode, profile: item.bundle.profile };
-  }
-
-  return {
-    platform: item.platform,
-    mode,
-    profile: item.bundle.profile,
-    credential: { cookie: item.bundle.cookie, raw: item.bundle.raw },
-  };
+  /*
+   * 绕过「解绑」直接重新绑定时，旧凭据会被覆盖。此时必须把该平台的会员共享撤掉，
+   * 否则既有的授权会悄悄指向新账号（受方以为还在借旧账号的会员）。
+   * 正常 UI 不会走到这里：已绑定后只提供「刷新 / 解绑」，不会再出现扫码绑定。
+   *
+   * 顺序是「先写新凭据、再撤授权」：`claimInvite` 会对凭据行加 `for share` 锁，
+   * 这样无论领取发生在写入前还是写入后，最后那一步删除都能把它建立的授权一起清掉；
+   * 反过来（先撤后写）会留下一个「撤完共享、还没写新凭据」的窗口，
+   * 恰好在这时领取的授权会指向随后的新账号。
+   */
+  const existed = await hasServerCredential(userId, item.platform).catch(() => true);
+  await saveServerCredential(userId, item.bundle);
+  if (existed) await revokePlatformShares(userId, item.platform);
+  return { platform: item.platform, profile: item.bundle.profile };
 }
 
 export function platformLabel(platform: Platform): string {

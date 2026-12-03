@@ -14,22 +14,32 @@ interface QrParams {
 }
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
-  app.post<{ Body: CredentialsBody }>('/api/auth/register', async (request, reply) => {
-    const user = await users.register(request, reply, {
-      username: String(request.body?.username ?? ''),
-      password: String(request.body?.password ?? ''),
-      nickname: request.body?.nickname,
-    });
-    return { user };
-  });
+  app.post<{ Body: CredentialsBody }>(
+    '/api/auth/register',
+    // 注册按 IP 限流：10 分钟内最多 10 个，挡住批量注册。
+    { config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } },
+    async (request, reply) => {
+      const user = await users.register(request, reply, {
+        username: String(request.body?.username ?? ''),
+        password: String(request.body?.password ?? ''),
+        nickname: request.body?.nickname,
+      });
+      return { user };
+    },
+  );
 
-  app.post<{ Body: CredentialsBody }>('/api/auth/login', async (request, reply) => {
-    const user = await users.login(request, reply, {
-      username: String(request.body?.username ?? ''),
-      password: String(request.body?.password ?? ''),
-    });
-    return { user };
-  });
+  app.post<{ Body: CredentialsBody }>(
+    '/api/auth/login',
+    // 登录按 IP 限流：每分钟 20 次，配合恒时散列挡住撞库。
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const user = await users.login(request, reply, {
+        username: String(request.body?.username ?? ''),
+        password: String(request.body?.password ?? ''),
+      });
+      return { user };
+    },
+  );
 
   app.post('/api/auth/logout', async (request, reply) => {
     await users.logout(request, reply);
@@ -40,7 +50,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
    * 扫码登录：网页 / 桌面端创建二维码并轮询，手机端扫码 + 确认。
    * 创建、查询、换取会话都不需要登录；scan / confirm 必须带着手机端自己的会话。
    */
-  app.post('/api/auth/qr', async (request) => qr.createQrLogin(request));
+  app.post(
+    '/api/auth/qr',
+    // 创建二维码不需要登录，按 IP 限流，避免被刷写出大量待扫码记录。
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request) => qr.createQrLogin(request),
+  );
 
   app.get<{ Params: QrParams }>('/api/auth/qr/:token', async (request) =>
     qr.qrStatus(request.params.token),

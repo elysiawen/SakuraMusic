@@ -5,7 +5,7 @@
  * 以 Blob 原样保存（不做 base64，既不膨胀体积也不受 localStorage 5MB 配额限制），
  * 读取后由调用方转成 object URL 交给 CSS。
  *
- * 这里单独用一个数据库，而不是复用 localVault 的 `sakura-music`：
+ * 这里单独用一个数据库，而不是复用凭据使用的 `sakura-music`：
  * 两个模块各自 `indexedDB.open(name, version)`，共用同一个库迟早会在
  * version 升级上互相打架（一方升到 2，另一方还按 1 打开就会抛 VersionError）。
  */

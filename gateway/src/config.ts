@@ -114,5 +114,4 @@ export const config = {
 } as const;
 
 export const SESSION_COOKIE = 'sakura_session';
-/** 前端在“仅本机”模式下透传凭据的请求头。 */
-export const CREDENTIAL_HEADER = 'x-sakura-credential';
+/* 本地凭据透传头已移除：第三方凭据只保存在服务端。 */

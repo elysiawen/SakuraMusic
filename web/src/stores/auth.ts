@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { authApi } from '@/api';
-import { clearLocalCredentials } from '@/api/localVault';
 import type { SakuraUser, UserStats } from '@/api/types';
 import { useCredentialStore } from './credential';
 import { usePlayerStore } from './player';
@@ -73,8 +72,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * 会话在服务端已失效（过期 / 被吊销）时的收尾：只清认证态。
-   * 与 clearSession 不同，这里保留播放器队列和「仅本机」凭据——用户马上会重新登录，
-   * 不该因为一次过期就丢掉队列和本地密钥。App.vue 会据此断开设备长连接。
+   * 与 clearSession 不同，这里保留播放器队列——用户马上会重新登录，
+   * 不该因为一次过期就丢掉队列。App.vue 会据此断开设备长连接。
    */
   function expireSession(): void {
     user.value = null;
@@ -82,7 +81,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
-   * 清空本地的登录态与相关残留（播放器、仅本机凭据）。
+   * 清空本地的登录态与相关残留（播放器）。
    * 退出登录与删除账户两条路径共用，避免两边各写一份、慢慢长歪。
    */
   async function clearSession(): Promise<void> {
@@ -95,13 +94,7 @@ export const useAuthStore = defineStore('auth', () => {
      */
     usePlayerStore().clearQueue();
 
-    /**
-     * 「仅本机」凭据也要销毁：它们是本地密钥，退出即清除，
-     * 否则换账号登录时请求还会带上上一位用户的第三方凭据。
-     */
-    await clearLocalCredentials();
     const credentialStore = useCredentialStore();
-    credentialStore.localItems = [];
     credentialStore.serverItems = [];
   }
 

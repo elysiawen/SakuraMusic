@@ -6,9 +6,9 @@
  * - 这里是**持久授权**：供方生成一个一次性分享码给某个 Sakura Music 用户，
  *   对方领取后长期有效，直到任一方手动撤销。
  *
- * 共享的只是**取流权限**：受方播放时网关用供方存在服务器上的凭据去换地址，
- * 供方的 cookie 全程不出网关（见 `routes/music.ts`）。所以供方必须把凭据存在服务器上，
- * 「仅本机」模式下网关根本拿不到那份 cookie，共享直接不可用。
+ * 共享的只是**取流权限**：受方播放时网关用供方保存在服务端的凭据去换地址，
+ * 供方的 cookie 全程不出网关（见 `routes/music.ts`）。凭据统一加密保存在服务端，
+ * 所以未绑定或未在服务端保存凭据时，共享直接返回 `credential_not_on_server`。
  */
 import { createHash, randomInt } from 'node:crypto';
 import { getPool, one, query, execute } from '../db';
@@ -125,8 +125,8 @@ function grantOf(row: {
 /**
  * 生成一个分享码。
  *
- * 只有把凭据存在服务器上的平台才能分享 —— 这是物理条件，不是保守限制：
- * 「仅本机」的 cookie 只存在于供方那台浏览器里，网关拿不到就没法替他取流。
+ * 只有在服务端保存了凭据的平台才能分享：凭据统一加密保存在服务端，
+ * 网关才能用它替受方取流；未绑定或未在服务端保存凭据时返回 `credential_not_on_server`。
  */
 export async function createInvite(
   ownerUserId: string,
@@ -135,7 +135,7 @@ export async function createInvite(
   const platform = assertPlatform(platformRaw);
   if (!(await hasServerCredential(ownerUserId, platform))) {
     throw badRequest(
-      `${PLATFORM_LABEL[platform]}的凭据没有保存在服务器上，无法分享会员（请在账户中心改为「服务器保存」）`,
+      `尚未绑定${PLATFORM_LABEL[platform]}账号，无法分享会员（请先在账户中心绑定）`,
       'credential_not_on_server',
     );
   }

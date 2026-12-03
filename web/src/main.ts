@@ -2,7 +2,6 @@ import { createPinia } from 'pinia';
 import { createApp } from 'vue';
 import App from './App.vue';
 import { setSessionExpiredHandler } from './api/client';
-import { bootstrapCredentials } from './api/localVault';
 import { router } from './router';
 import { useAuthStore } from './stores/auth';
 import { useThemeStore } from './stores/theme';
@@ -29,9 +28,6 @@ async function bootstrap(): Promise<void> {
     const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     void router.push({ name: 'login', query: currentPath === '/' ? {} : { redirect: currentPath } });
   });
-
-  // 先把「仅本机」凭据读进内存缓存，后续请求才能同步附加请求头。
-  await bootstrapCredentials();
 
   // 提前实例化主题 store：主题属性在挂载前就写到 <html> 上；
   // 本机背景图存在 IndexedDB 里，读取是异步的，挂到 store 上并行进行，不阻塞首屏。

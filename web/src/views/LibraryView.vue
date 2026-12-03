@@ -69,7 +69,7 @@ const platformError = ref('');
  */
 const boundPlatforms = computed<Platform[]>(() =>
   PLATFORMS.filter(
-    (item) => credentials.modeByPlatform[item] && preferences.isEnabled(item, 'library'),
+    (item) => credentials.isBound(item) && preferences.isEnabled(item, 'library'),
   ),
 );
 

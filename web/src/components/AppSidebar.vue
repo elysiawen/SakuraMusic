@@ -25,7 +25,7 @@ const navItems = [
  */
 const unboundPlatforms = computed<Platform[]>(() =>
   PLATFORMS.filter(
-    (platform) => !credentials.modeByPlatform[platform] && preferences.isEnabled(platform, 'library'),
+    (platform) => !credentials.isBound(platform) && preferences.isEnabled(platform, 'library'),
   ),
 );
 </script>

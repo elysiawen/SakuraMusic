@@ -84,16 +84,14 @@ export const credentialApi = {
     apiRequest<{ ok: boolean }>('/api/bind/session', { method: 'DELETE', query: { loginType, identifier } }),
   pollBind: (platform: Platform, identifier: string, loginType?: string) =>
     apiRequest<BindPollResult>('/api/bind/poll', { query: { platform, identifier, loginType } }),
-  commitBind: (ticket: string, mode: 'server' | 'local') =>
-    apiRequest<BindCommitResult>('/api/bind/commit', { method: 'POST', body: { ticket, mode } }),
+  commitBind: (ticket: string) =>
+    apiRequest<BindCommitResult>('/api/bind/commit', { method: 'POST', body: { ticket } }),
   unbind: (platform: Platform) =>
     apiRequest<{ ok: boolean }>(`/api/credentials/${platform}`, { method: 'DELETE' }),
   refresh: (platform: Platform) =>
     apiRequest<{
-      mode: 'server' | 'local';
       valid: boolean;
       profile?: { nickname: string; avatar?: string };
-      credential?: { cookie: string; raw?: Record<string, unknown> };
       message?: string;
     }>(`/api/credentials/${platform}/refresh`, { method: 'POST' }),
   status: (platform: Platform) =>
@@ -242,8 +240,7 @@ export const musicApi = {
 /* ------------------------------ 偏好 ------------------------------ */
 
 /**
- * 云端偏好。只在用户把存储位置选成「云端」时才会调用；
- * 「仅本机」模式下这些接口完全不会被触碰。
+ * 云端偏好。
  */
 export const preferenceApi = {
   list: () => apiRequest<{ items: PreferenceEntry[] }>('/api/preferences'),

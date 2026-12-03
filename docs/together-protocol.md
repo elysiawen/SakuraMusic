@@ -24,7 +24,7 @@
 > - 仅 `duo` 开放（`400 entitlement_duo_only`）
 > - 新增 `POST /api/rooms/source`：受方请求，**服务端用提供方的服务器凭据代解析**后直接返回地址 → 见 5.5
 > - 共享的是**CDN 直链**，不是凭据：地址由服务端现解析，别人的 cookie 不出网关
-> - 提供方用「仅本机」凭据时**无法共享**（服务端拿不到 cookie），返回 `credential_not_on_server`
+> - 提供方未绑定或未在服务端保存凭据时**无法共享**，返回 `credential_not_on_server`
 
 > **2026-10-20** —— **设备面板在房间里只剩「输出选择器」**：
 >
@@ -509,17 +509,17 @@ QQ 音乐      [ 各自 ] [ 用我的 ] [ 用 TA 的 ]
 
 没有客户端之间的地址传递，也没有事件中继——一次请求拿一次结果。
 
-#### 硬性前提：凭据必须在服务器上
+#### 硬性前提：凭据必须已保存在服务端
 
-这是本方案唯一的门槛，也最容易踩：
+这是本方案唯一的门槛：
 
-| 提供方的凭据模式 | 结果 |
+| 提供方的凭据状态 | 结果 |
 |---|---|
-| 保存在服务器（AES-GCM 入库） | 可用 |
-| 仅本机（浏览器 IndexedDB） | **不可用**，返回 `400 credential_not_on_server` |
+| 已在服务端保存（AES-GCM 入库） | 可用 |
+| 未绑定 / 未在服务端保存 | **不可用**，返回 `400 credential_not_on_server` |
 
-「仅本机」模式下网关手里根本没有那份 cookie，物理上就解析不出地址。客户端应当把这条
-错误原样展示，并提示「让对方在设置里改为『保存在服务器』」。
+凭据统一加密保存在服务端；没有该平台的凭据时网关手里就没有可用于解析的 cookie，
+自然解析不出地址。客户端应当把这条错误原样展示，并提示对方先绑定该平台账号。
 
 #### 接口
 
@@ -548,7 +548,7 @@ POST /api/rooms/source
 | 提供方还在房间里 | `400 entitlement_owner_gone` |
 | 曲目是房间**当前**这一首 | `400 track_mismatch` |
 | 该曲目确实属于这个平台 | `400 platform_mismatch` |
-| 提供方的凭据在服务器上 | `400 credential_not_on_server` |
+| 提供方已在服务端保存凭据 | `400 credential_not_on_server` |
 
 #### 客户端要点
 
@@ -886,7 +886,7 @@ GET /api/rooms/overview/:partnerId
 | 400 | `entitlement_owner_gone` | 权益提供方的席位已不在房间里 | 刷新房间状态 |
 | 400 | `track_mismatch` | 请求的曲目已不是房间当前这首 | 重新取一次 |
 | 400 | `platform_mismatch` | 当前曲目不属于该平台 | 修 bug |
-| 400 | `credential_not_on_server` | 提供方的凭据没存在服务器上，无法代解析 | 提示对方改设置 |
+| 400 | `credential_not_on_server` | 提供方未绑定或未在服务端保存凭据，无法代解析 | 提示对方先绑定该平台 |
 | 400 | `queue_full` / `queue_too_large` | 队列超限 | 提示用户 |
 | 400 | `room_empty` | 空房间执行了 `play` | 先 `setQueue` |
 | 400 | `room_kind_unsupported` | 创建了尚未开放的房间类型（`group`） | 隐藏该入口 |

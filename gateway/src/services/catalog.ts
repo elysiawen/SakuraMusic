@@ -522,7 +522,7 @@ async function targetsOf(
   return Promise.all(
     platforms.map(async (platform) => ({
       platform,
-      cookie: await resolveCookie(request, platform, userId),
+      cookie: await resolveCookie(platform, userId),
     })),
   );
 }
@@ -631,7 +631,7 @@ export async function loadTrack(
   platform: Platform,
   id: string,
 ): Promise<UnifiedTrack | null> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   return adapterOf(platform).trackDetail(id, cookie);
 }
 
@@ -641,7 +641,7 @@ export async function loadLyric(
   platform: Platform,
   id: string,
 ): Promise<LyricResult> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   return adapterOf(platform).lyric(id, cookie);
 }
 
@@ -660,7 +660,7 @@ export async function loadArtist(
   platform: Platform,
   id: string,
 ): Promise<ArtistDetail> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   const bundle = await adapterOf(platform).artistBundle(id, cookie);
   return { ...bundle, albums: mergeAlbums(bundle.albums) };
 }
@@ -676,7 +676,7 @@ export async function loadAlbum(
   platform: Platform,
   id: string,
 ): Promise<AlbumDetail> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   return adapterOf(platform).albumBundle(id, cookie);
 }
 
@@ -687,7 +687,7 @@ export async function loadToplists(
   userId: string,
   platform: Platform,
 ): Promise<PlaylistSummary[]> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   return adapterOf(platform).toplists(cookie);
 }
 
@@ -709,7 +709,7 @@ export async function loadCollection(
   page: number,
   limit: number,
 ): Promise<CollectionDetail> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   const payload = await adapterOf(platform).collection(id, page, limit, cookie);
   return { platform, id, ...payload };
 }
@@ -726,7 +726,7 @@ export async function loadToplist(
   page: number,
   limit: number,
 ): Promise<ToplistDetail> {
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   const payload = await adapterOf(platform).toplistDetail(id, page, limit, cookie);
   return { platform, id, ...payload };
 }

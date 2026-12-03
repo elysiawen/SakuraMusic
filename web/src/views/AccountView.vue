@@ -53,12 +53,11 @@ const deletePassword = ref('');
 // 账户中心不受「平台开关」影响：绑定是身份层面的，开关只管要不要用它搜索/推荐。
 const platforms: Platform[] = PLATFORMS;
 
-const modeOf = (platform: Platform) => credentials.modeByPlatform[platform] ?? null;
+const isBound = (platform: Platform) => credentials.isBound(platform);
 const profileOf = (platform: Platform) => credentials.profileOf(platform);
 
 const stats = computed(() => auth.stats);
-const boundCount = computed(() => platforms.filter((platform) => modeOf(platform)).length);
-const localCount = computed(() => credentials.localItems.length);
+const boundCount = computed(() => platforms.filter((platform) => isBound(platform)).length);
 
 /** 一起听总览：累计时长、一起听过的伙伴、次数。 */
 const together = ref<TogetherOverview | null>(null);
@@ -106,10 +105,10 @@ const cancelingInvite = ref<string | null>(null);
 /**
  * 能不能分享这个平台：凭据必须存在服务器上。
  *
- * 「仅本机」的 cookie 只存在于这台浏览器，网关拿不到就没法替受方取流 —— 这是物理条件。
+ * 这是物理条件——网关必须拿得到供方的 cookie 才能替受方取流。
  */
 function canShare(platform: Platform): boolean {
-  return modeOf(platform) === 'server';
+  return isBound(platform);
 }
 
 /** 播放 VIP 歌曲时用谁的会员（按平台保存在 player store，下一次起播生效）。 */
@@ -366,7 +365,7 @@ onMounted(async () => {
 
 async function refreshAllStatus(): Promise<void> {
   for (const platform of platforms) {
-    if (!modeOf(platform)) continue;
+    if (!isBound(platform)) continue;
     try {
       statusMap.value[platform] = await credentialApi.status(platform);
     } catch {
@@ -431,14 +430,9 @@ async function deleteAccount(): Promise<void> {
 }
 
 async function unbind(platform: Platform): Promise<void> {
-  const mode = modeOf(platform);
-  const label = mode === 'server' ? '服务器上加密保存的' : '本机保存的';
   const ok = await confirm.ask({
     title: `解绑${PLATFORM_LABEL[platform]}`,
-    message:
-      mode === 'server'
-        ? `${label}凭据将被删除，之后需要重新扫码登录才能继续使用该平台；你借出的该平台会员共享与还没被领取的邀请码会一并撤销。`
-        : `${label}凭据将被删除，之后需要重新扫码登录才能继续使用该平台。`,
+    message: `服务器上加密保存的凭据将被删除，之后需要重新扫码登录才能继续使用该平台；你借出的该平台会员共享与还没被领取的邀请码会一并撤销。`,
     confirmLabel: '解绑',
     danger: true,
   });
@@ -447,7 +441,7 @@ async function unbind(platform: Platform): Promise<void> {
     await credentials.unbind(platform);
     delete statusMap.value[platform];
     // 服务端解绑会连带撤销该平台的共享，面板要立刻反映出来。
-    if (mode === 'server') await loadVipShares();
+    await loadVipShares();
     toast.success(`已解绑${PLATFORM_LABEL[platform]}`);
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '解绑失败');
@@ -463,17 +457,7 @@ async function refresh(platform: Platform): Promise<void> {
       statusMap.value[platform] = { bound: true, valid: false };
       return;
     }
-    // 「仅本机」模式刷新后拿到新凭据，需要写回浏览器存储。
-    if (result.mode === 'local' && result.credential) {
-      await credentials.saveLocal(
-        platform,
-        result.credential.cookie,
-        result.profile ?? { nickname: PLATFORM_LABEL[platform] },
-        result.credential.raw,
-      );
-    } else {
-      await credentials.refreshLists();
-    }
+    await credentials.refreshLists();
     /*
      * 不要乐观写 valid: true。这里只说明「刷新这个请求成功了」，凭据到底能不能用要问状态接口 ——
      * 乐观置真正是「提示刷新成功、一刷新页面又变回『凭据可能已失效』」的来源：
@@ -586,13 +570,12 @@ async function onBound(): Promise<void> {
         <AppIcon name="link" :size="17" />
         <h2>第三方音乐账号</h2>
         <span class="muted" style="font-size: 12px; margin-left: auto">
-          扫码后需选择凭据保存位置
+          凭据加密保存在服务器
         </span>
       </div>
 
       <p class="muted" style="font-size: 12.5px; margin: 0 0 14px; line-height: 1.7">
-        「保存在服务器」会以 AES-256-GCM 加密后写入 Sakura 的 PostgreSQL，可在任意设备使用；
-        「仅保存在本机」只写入当前浏览器 IndexedDB，请求时临时透传给上游，服务器不落库、不记录。
+        绑定后凭据以 AES-256-GCM 加密后写入 Sakura 的 PostgreSQL，可在任意设备使用，也可随时在上方解绑删除。
       </p>
 
       <div class="cred-grid">
@@ -610,21 +593,17 @@ async function onBound(): Promise<void> {
               <div class="row" style="gap: 8px">
                 <strong>{{ PLATFORM_LABEL[platform] }}</strong>
                 <span
-                  v-if="modeOf(platform)"
+                  v-if="isBound(platform)"
                   class="tag"
-                  :style="
-                    modeOf(platform) === 'server'
-                      ? 'color: var(--brand-600)'
-                      : 'color: var(--success)'
-                  "
+                  style="color: var(--brand-600)"
                 >
-                  {{ modeOf(platform) === 'server' ? '服务器保存' : '仅本机' }}
+                  服务器保存
                 </span>
               </div>
               <!-- 昵称旁边标出是哪种登录拿到的（微信扫码 / QQ 扫码），两条链路的脾气完全不同。 -->
               <div class="row" style="gap: 6px; min-width: 0; font-size: 12px">
                 <span class="muted truncate" style="min-width: 0">
-                  {{ modeOf(platform) ? (profileOf(platform)?.nickname ?? '已绑定') : '未绑定' }}
+                  {{ isBound(platform) ? (profileOf(platform)?.nickname ?? '已绑定') : '未绑定' }}
                 </span>
                 <span v-if="loginLabel(platform)" class="tag" style="color: var(--text-soft); flex: none">
                   {{ loginLabel(platform) }}
@@ -637,7 +616,7 @@ async function onBound(): Promise<void> {
           </div>
 
           <div class="row" style="gap: 8px; margin-top: 14px; flex-wrap: wrap">
-            <template v-if="modeOf(platform)">
+            <template v-if="isBound(platform)">
               <button class="btn" type="button" :disabled="refreshing === platform" @click="refresh(platform)">
                 <AppIcon name="refresh" :size="13" :class="{ spin: refreshing === platform }" />
                 刷新凭据
@@ -663,8 +642,7 @@ async function onBound(): Promise<void> {
       </div>
 
       <p class="muted" style="font-size: 12px; margin: 16px 0 0; line-height: 1.7">
-        「仅本机」凭据保存在当前浏览器的 IndexedDB（{{ localCount > 0 ? `当前 ${localCount} 条` : '当前无' }}），
-        服务器不落库、不记录；「服务器保存」的凭据可随时在上方解绑删除。
+        凭据加密保存在服务器，可随时在上方解绑删除。
         <template v-if="credentials.serverItems.length > 0">
           最近一次更新：{{ formatRelativeTime(credentials.serverItems[0]?.updatedAt ?? '') }}。
         </template>
@@ -710,8 +688,7 @@ async function onBound(): Promise<void> {
               class="muted"
               style="font-size: 11.5px; margin: 6px 0 0; line-height: 1.6"
             >
-              该平台凭据没有保存在服务器上（未绑定，或当前是「仅本机」）。
-              改成「服务器保存」后，网关才能代好友取流。
+              该平台凭据没有保存在服务器上（尚未绑定）。绑定后，网关才能代好友取流。
             </p>
 
             <template v-else>

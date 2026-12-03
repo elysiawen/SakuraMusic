@@ -138,7 +138,7 @@ export async function loadRadioBatch(
   const { id, session } = sessionFor(requestedSession, userId, platform);
   rememberKeys(session, platform, excludeKeys);
 
-  const cookie = await resolveCookie(request, platform, userId);
+  const cookie = await resolveCookie(platform, userId);
   const adapter = adapterOf(platform);
   const items: UnifiedTrack[] = [];
 

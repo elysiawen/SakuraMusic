@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { config } from './config';
 import { ApiError } from './lib/errors';
@@ -30,7 +31,7 @@ function applyCors(app: FastifyInstance): void {
       reply.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       reply.header(
         'Access-Control-Allow-Headers',
-        'Content-Type, X-Sakura-Credential, Range',
+        'Content-Type, X-Sakura-Client, Range',
       );
       reply.header('Access-Control-Max-Age', '600');
       return reply.status(204).send();
@@ -43,9 +44,28 @@ export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? 'info' },
     bodyLimit: 2 * 1024 * 1024,
+    /*
+     * 生产由 Nginx / 内置静态服务反代，网关看到的直连 IP 全是 127.0.0.1。
+     * 只信任本机与内网代理传来的 X-Forwarded-For，限流和会话记录才能拿到真实客户端 IP；
+     * 公网直连伪造的同名头不会被采信。
+     */
+    trustProxy: 'loopback, linklocal, uniquelocal',
   });
 
   await app.register(cookie);
+
+  /*
+   * 只对显式声明了 `config.rateLimit` 的接口限流（登录 / 注册 / 创建二维码）。
+   * `global: false` 让普通业务接口不受影响；越限统一返回项目自己的错误结构。
+   */
+  await app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: () => ({
+      // 插件用这个字段决定 HTTP 状态码；缺了它会退化成 500。
+      statusCode: 429,
+      error: { code: 'rate_limited', message: '请求过于频繁，请稍后再试' },
+    }),
+  });
 
   // 滑动续期需要在路由处理阶段回写 Set-Cookie，先把 Reply 绑定到请求上。
   app.addHook('onRequest', async (request, reply) => {

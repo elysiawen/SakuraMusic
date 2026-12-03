@@ -2,8 +2,8 @@
  * 音频流代理。
  *
  * 两个平台的 CDN 都有 Referer 防盗链，浏览器直连会 403，因此统一由网关转发。
- * 又因为 `<audio src>` 无法携带自定义请求头（「仅本机」模式的凭据无法附加），
- * 所以先用一个短时效、自加密的 token 换取代理地址。
+ * 又因为 `<audio src>` 无法携带自定义请求头，所以先用一个短时效、自加密的 token
+ * 换取代理地址；令牌本身继续保留，流请求只凭它鉴权。
  */
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
