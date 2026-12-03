@@ -1405,6 +1405,7 @@ textarea {
    */
   .app-sidebar .brand,
   .app-sidebar .nav-group-title,
+  .app-sidebar .sidebar-downloads,
   .app-sidebar .sidebar-playlists,
   .app-sidebar .sidebar-legal {
     display: none;

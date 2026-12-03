@@ -110,6 +110,17 @@ export const config = {
   /** 会话绝对寿命上限（天，从登录起算）；0 表示不限制，用于避免无限滑动。 */
   sessionMaxDays: Math.max(0, readNumber('SESSION_MAX_DAYS', 0)),
   upstreamTimeoutMs: readNumber('UPSTREAM_TIMEOUT_MS', 15000),
+  /**
+   * 客户端安装包的下载加速前缀（如 `https://ghfast.top/`）。
+   * 未设置时用公共加速；显式设为空字符串表示直连 GitHub。
+   */
+  downloadAccelerator: (() => {
+    const raw = process.env.DOWNLOAD_ACCELERATOR;
+    if (raw === undefined) return 'https://ghfast.top/';
+    const value = raw.trim();
+    if (!value) return '';
+    return value.endsWith('/') ? value : `${value}/`;
+  })(),
   dataDir,
 } as const;
 

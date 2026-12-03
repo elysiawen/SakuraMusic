@@ -14,7 +14,6 @@ import {
 } from '@/api/connect';
 import type { UnifiedTrack } from '@/api/types';
 import { useToast } from '@/composables/useToast';
-import { livePosition, SYNC_SEEK_S, SYNC_TRIM_S, TRIM_RATE } from '@/utils/sync';
 import { usePlayerStore } from './player';
 
 const DEVICE_ID_KEY = 'sakura.connect.deviceId';
@@ -51,6 +50,45 @@ const COMMAND_ACK_MS = 4_000;
 /** 等对方补报时的查询间隔，纯本地数值比较。 */
 const COMMAND_ACK_POLL_MS = 80;
 
+/*
+ * 跟随同步的参数。与「一起听」房间的 SYNC_* 常量分开：房间由服务端权威状态驱动，
+ * 节奏与容差是另一套，不能因为改了跟随就顺手改掉房间的手感。
+ */
+
+/** 本地节拍间隔。广播是稀疏的，两次广播之间目标仍在走，只靠事件比对会自由漂移。 */
+const FOLLOW_TICK_MS = 250;
+/** 死区：偏差小于它视为已对齐。独立缓冲/解码的稳态误差常在 ±100~300ms，太窄会来回微调。 */
+const FOLLOW_DEADBAND_MS = 120;
+/** 偏差超过它就 seek；再小一律交给速率微调（seek 要重新缓冲，会卡一下）。 */
+const FOLLOW_SEEK_MS = 800;
+/** 比例系数：偏差（秒）× 0.5 得到速率修正量，再截到 ±5%。 */
+const FOLLOW_TRIM_GAIN = 0.5;
+const FOLLOW_TRIM_MAX = 0.05;
+/** seek 之后的冷却：音频跳转与 currentTime 更新都有延迟，这段时间里别再动手。 */
+const FOLLOW_SEEK_COOLDOWN_MS = 1_800;
+/**
+ * 换曲 / 刚开始跟随后的「起播稳定窗口」。
+ *
+ * 起播要解析地址、等缓冲，目标在这段时间里已经往前走了几百毫秒；残差常常落在
+ * 120ms~800ms 之间，按正常规则只会用 5% 速率慢慢追，要十几秒才对齐 —— 听感上
+ * 就是「刚切歌时不准，拖一下进度条立刻好了」。窗口内改用更小的 seek 阈值把它
+ * 一次性消掉，并允许在本地真正出声后再补 seek。
+ *
+ * 注意这里**按实测偏差补 seek**，不是盲目定时 seek：对方真正出声后会补报一次准确
+ * 位置（`playbackStarts`），锚点可能在窗口中途才变准；只按次数盲补的话，最后几次
+ * 会落在旧锚点上，停下来时仍差几百毫秒。
+ */
+const FOLLOW_SETTLE_MS = 3_000;
+/** 稳定窗口内的 seek 阈值：起播残差常是几百毫秒。 */
+const FOLLOW_SETTLE_SEEK_MS = 200;
+/** 稳定窗口内的 seek 冷却：初次 seek 可能因音频未就绪被吞掉，允许快速补一次。 */
+const FOLLOW_SETTLE_COOLDOWN_MS = 500;
+/** 稳定窗口内最多补几次 seek，防止缓冲迟迟不完成时反复 seek。 */
+const FOLLOW_SETTLE_SEEK_LIMIT = 5;
+/** 对时采样次数与刷新间隔（见 docs/connect-protocol.md 6.4）。 */
+const CLOCK_SAMPLES = 5;
+const CLOCK_REFRESH_MS = 60_000;
+
 /**
  * 一次远程指令的最终结果。
  *
@@ -79,8 +117,7 @@ const PLAY_MODES: readonly ConnectPlayMode[] = ['order', 'all', 'one', 'shuffle'
 function isPlayMode(value: unknown): value is ConnectPlayMode {
   return typeof value === 'string' && (PLAY_MODES as readonly string[]).includes(value);
 }
-// 同步相关的阈值（SYNC_SEEK_S / SYNC_TRIM_S / TRIM_RATE）与 livePosition 见 @/utils/sync
-// ——「一起听」房间用的是同一套。
+// 跟随同步的阈值与算法见文件开头的 FOLLOW_* 常量；「一起听」房间仍用 @/utils/sync。
 
 const NAME_MAX = 40;
 
@@ -258,7 +295,9 @@ export const useConnectStore = defineStore('connect', () => {
           }
         : null,
       playing: player.playing,
-      position: player.currentTime,
+      // 直接读元素时钟：currentTime 依赖 timeupdate（约 4Hz），上报时最多差 250ms，
+      // 这个误差会被跟随端原样当成目标进度。
+      position: player.preciseTime(),
       // 音频元数据没加载出来时用曲目自带时长兜底，免得远端显示 0:00。
       duration: player.duration > 0 ? player.duration : track ? track.durationMs / 1000 : 0,
       volume: player.volume,
@@ -292,7 +331,7 @@ export const useConnectStore = defineStore('connect', () => {
     }
 
     // 上报成功即刷新基准：控制端看到的正是「这个位置 + 服务端盖的这个时刻」。
-    baseline = { position: player.currentTime, at: performance.now() };
+    baseline = { position: player.preciseTime(), at: performance.now() };
   }
 
   function startReporting(): void {
@@ -306,6 +345,9 @@ export const useConnectStore = defineStore('connect', () => {
       () =>
         [
           player.playing,
+          // 真正出声的次数：`play` 事件只是「已请求播放」，起播/缓冲结束时再补报一次，
+          // 跟随端才能拿到准确的起始锚点（否则会一直快一个缓冲时长）。
+          player.playbackStarts,
           player.current?.key ?? '',
           player.index,
           player.queue.length,
@@ -365,7 +407,13 @@ export const useConnectStore = defineStore('connect', () => {
     if (performance.now() - leaderMissingSince < LEADER_GRACE_MS) return;
 
     leaderMissingSince = null;
+    followAnchor = null;
+    lastFollowSeekAt = 0;
+    settleUntil = 0;
+    settleSeeks = 0;
     following.value = null;
+    stopFollowTick();
+    stopClockRefresh();
     usePlayerStore().setPlaybackRate(1);
     toast.info('跟随的设备已离线，已停止同步');
   }
@@ -386,7 +434,7 @@ export const useConnectStore = defineStore('connect', () => {
 
     const now = performance.now();
     const expected = baseline.position + (now - baseline.at) / 1000;
-    if (Math.abs(player.currentTime - expected) < DRIFT_THRESHOLD_S) return;
+    if (Math.abs(player.preciseTime() - expected) < DRIFT_THRESHOLD_S) return;
 
     // 卡顿时偏差会一直存在，冷却期内不重复补报，免得比原来的周期上报还勤。
     if (now - lastDriftReportAt < DRIFT_COOLDOWN_MS) return;
@@ -395,24 +443,199 @@ export const useConnectStore = defineStore('connect', () => {
   }
 
   /**
-   * 本机时钟与服务端时钟的差值（毫秒）。每次收到带 serverNow 的事件就刷新一次。
+   * 服务端时间锚点（毫秒）：把单调时钟映射到服务端 epoch。
    *
-   * 不校正的话，推算出的进度会整体偏移「两机时钟差」那么多，而且永远不会自愈 ——
-   * 跟随播放时表现为「怎么调都差着几秒」。
+   * `serverNowMs() = performance.now() + clockOffsetMs`。用单调时钟而不是 `Date.now()`：
+   * 系统校时、睡眠唤醒会让挂钟跳变，那次跳变会被误当成「目标设备瞬间走快/走慢」。
    */
-  let clockOffsetMs = 0;
+  let clockOffsetMs = Date.now() - performance.now();
+  /** 是否已经用往返测量校准过（未校准时只拿广播里的 serverNow 兜底）。 */
+  let clockCalibrated = false;
+
+  function serverNowMs(): number {
+    return performance.now() + clockOffsetMs;
+  }
+
+  /** 广播里的 serverNow 是单程估算：只在还没做往返校准时兜底。 */
+  function applyServerNowFallback(serverNow: number): void {
+    if (clockCalibrated) return;
+    clockOffsetMs = serverNow - performance.now();
+  }
+
+  /**
+   * 往返对时：连采几次，取 RTT 最小的一条。
+   *
+   * 最小 RTT 那次最不可能被排队延迟污染，误差约为 RTT/2。单靠广播里的 serverNow
+   * 会把单程投递延迟整体算进偏移，而跟随同步恰恰卡在这个量级上。
+   */
+  async function calibrateClock(): Promise<void> {
+    let bestRtt = Infinity;
+    let bestOffset = clockOffsetMs;
+    for (let i = 0; i < CLOCK_SAMPLES; i += 1) {
+      const sentAt = performance.now();
+      try {
+        const { serverNow } = await connectApi.time();
+        const receivedAt = performance.now();
+        const rtt = receivedAt - sentAt;
+        if (rtt < bestRtt) {
+          bestRtt = rtt;
+          bestOffset = serverNow - (sentAt + receivedAt) / 2;
+        }
+      } catch {
+        // 网络抖动：连续几次都失败多半是断了，别把 5 个超时串起来等。
+        break;
+      }
+    }
+    if (bestRtt === Infinity) return;
+    clockOffsetMs = bestOffset;
+    clockCalibrated = true;
+  }
+
+  /**
+   * 跟随目标的进度锚点。
+   *
+   * 收到广播时把「目标此刻的位置」钉下来，之后的本地节拍用
+   * `锚点位置 + 单调流逝时间` 推进，而不是每 250ms 用挂钟重算一遍 —— 后者会把
+   * 本机时钟的抖动直接叠进目标进度里，正是来回摆动的来源之一。
+   */
+  interface FollowAnchor {
+    deviceId: string;
+    trackKey: string;
+    position: number;
+    at: number;
+    playing: boolean;
+    duration: number;
+  }
+  let followAnchor: FollowAnchor | null = null;
+  /** 上一次因跟随而 seek 的时刻（performance.now()）。 */
+  let lastFollowSeekAt = 0;
+  /** 起播稳定窗口的截止时刻；窗口内用更小的 seek 阈值。 */
+  let settleUntil = 0;
+  /** 本次稳定窗口内已经补过几次 seek。 */
+  let settleSeeks = 0;
+
+  /** 收到广播时给跟随目标钉一个锚点。 */
+  function refreshFollowAnchor(): void {
+    if (!following.value) {
+      followAnchor = null;
+      return;
+    }
+    const target = resolveFollowSource(following.value);
+    const state = devices.value.find((item) => item.deviceId === target)?.state;
+    if (!state?.track) {
+      followAnchor = null;
+      return;
+    }
+
+    // 用**校正后的服务端时间**（单调时钟映射）把目标位置推进到「现在」：
+    // 不直接用广播里的 serverNow，是因为那还要再加一次单程投递延迟与抖动。
+    const at = performance.now();
+    let position = state.position;
+    if (state.playing) {
+      position += Math.max(0, (serverNowMs() - state.positionAt) / 1000);
+    }
+    if (state.duration > 0) position = Math.min(position, state.duration);
+
+    followAnchor = {
+      deviceId: target,
+      trackKey: state.track.key,
+      position: Math.max(0, position),
+      at,
+      playing: state.playing,
+      duration: state.duration,
+    };
+  }
+
+  /** 目标此刻的进度：从锚点按单调时钟推进（没有锚点时返回 null）。 */
+  function followPositionNow(): number | null {
+    const anchor = followAnchor;
+    if (!anchor) return null;
+    if (!anchor.playing) return anchor.position;
+    const advanced = anchor.position + Math.max(0, (performance.now() - anchor.at) / 1000);
+    return anchor.duration > 0 ? Math.min(advanced, anchor.duration) : advanced;
+  }
+
+  /** 把某台设备上报的进度推算到「现在」，已校正时钟差。 */
+  function positionOf(state: ConnectPlaybackState | null): number {
+    if (!state) return 0;
+    if (!state.playing) return state.position;
+
+    const elapsed = (serverNowMs() - state.positionAt) / 1000;
+    const next = state.position + Math.max(0, elapsed);
+    return state.duration > 0 ? Math.min(next, state.duration) : next;
+  }
 
   function applyDevices(payload: { devices?: ConnectDevice[]; serverNow?: number } | null): void {
     devices.value = Array.isArray(payload?.devices) ? payload.devices : [];
     // 设备下线后它那份播放列表缓存就没用了：留着的话，它重新上线时会先闪一屏旧队列。
     pruneRemoteQueues();
-    // 这个差值里含着单程网络延迟（通常几十毫秒），可以忽略。
-    if (typeof payload?.serverNow === 'number') clockOffsetMs = payload.serverNow - Date.now();
+    if (typeof payload?.serverNow === 'number') applyServerNowFallback(payload.serverNow);
+    // 每次广播都顺手把跟随锚点刷新到最新位置；没有广播的间隙由本地节拍推进。
+    refreshFollowAnchor();
   }
 
-  /** 把某台设备上报的进度推算到「现在」，已校正时钟差。 */
-  function positionOf(state: ConnectPlaybackState | null): number {
-    return livePosition(state, clockOffsetMs);
+  let followTickTimer: number | undefined;
+  let clockRefreshTimer: number | undefined;
+
+  /** 跟随期间跑本地节拍（广播是稀疏的，只靠事件会自由漂移）。 */
+  function startFollowTick(): void {
+    if (followTickTimer !== undefined) return;
+    followTickTimer = window.setInterval(() => void syncToLeader(), FOLLOW_TICK_MS);
+  }
+
+  function stopFollowTick(): void {
+    if (followTickTimer === undefined) return;
+    window.clearInterval(followTickTimer);
+    followTickTimer = undefined;
+  }
+
+  function startClockRefresh(): void {
+    if (clockRefreshTimer !== undefined) return;
+    clockRefreshTimer = window.setInterval(() => void calibrateClock(), CLOCK_REFRESH_MS);
+  }
+
+  function stopClockRefresh(): void {
+    if (clockRefreshTimer === undefined) return;
+    window.clearInterval(clockRefreshTimer);
+    clockRefreshTimer = undefined;
+  }
+
+  /**
+   * 建立跟随关系（本地点击与被遥控两条路径共用）。
+   *
+   * 先把时钟校准起来，再钉锚点：第一个节拍就可能用到目标进度，不能等下一次广播。
+   */
+  function beginFollowing(id: string): void {
+    following.value = id;
+    leaderMissingSince = null;
+    followAnchor = null;
+    lastFollowSeekAt = 0;
+    // 刚开始跟随也是一次「起播」：本地可能还在半路，给一段更紧的对齐窗口。
+    settleUntil = performance.now() + FOLLOW_SETTLE_MS;
+    settleSeeks = 0;
+    refreshFollowAnchor();
+    void calibrateClock();
+    startClockRefresh();
+    startFollowTick();
+    void syncToLeader();
+  }
+
+  /**
+   * 标签页切到后台时停掉节拍并把速率复位。
+   *
+   * 后台定时器会被浏览器节流（甚至冻结），追也追不准，还可能让用户回来时听到
+   * 一个「莫名快/慢几个百分点」的播放器；回到前台重新对时、重新起节拍即可。
+   */
+  function handleVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') {
+      usePlayerStore().setPlaybackRate(1);
+      stopFollowTick();
+      return;
+    }
+    if (!following.value) return;
+    void calibrateClock();
+    startFollowTick();
+    void syncToLeader();
   }
 
   /** 建立设备长连接。重复调用无副作用。 */
@@ -469,6 +692,7 @@ export const useConnectStore = defineStore('connect', () => {
       stream.addEventListener(name, (event) => emitRoom(name, readEvent(event)));
     }
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     startReporting();
   }
 
@@ -477,6 +701,10 @@ export const useConnectStore = defineStore('connect', () => {
     source = null;
     connected.value = false;
     devices.value = [];
+
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    stopFollowTick();
+    stopClockRefresh();
 
     if (driftTimer !== undefined) {
       window.clearInterval(driftTimer);
@@ -488,6 +716,10 @@ export const useConnectStore = defineStore('connect', () => {
     }
     baseline = null;
     leaderMissingSince = null;
+    followAnchor = null;
+    lastFollowSeekAt = 0;
+    settleUntil = 0;
+    settleSeeks = 0;
     following.value = null;
     // 设备列表清空了，按设备缓存的播放列表也一并作废。
     remoteQueues.value = {};
@@ -831,7 +1063,7 @@ export const useConnectStore = defineStore('connect', () => {
         case 'follow': {
           // 对端请本机跟随它：收件人就是发起方。
           if (!from) break;
-          following.value = from;
+          beginFollowing(from);
           const name = devices.value.find((item) => item.deviceId === from)?.name ?? '对方';
           toast.info(`已跟随「${name}」播放`);
           break;
@@ -840,7 +1072,7 @@ export const useConnectStore = defineStore('connect', () => {
         case 'unfollow':
           // 对方撤回了请求。只清「跟着它」这一种，避免误伤本机自己设的跟随对象。
           if (from && following.value !== from) break;
-          following.value = null;
+          stopFollowing(true);
           break;
       }
     } catch (error) {
@@ -886,11 +1118,12 @@ export const useConnectStore = defineStore('connect', () => {
   /**
    * 跟上目标设备的进度。
    *
-   * 由 devices 广播驱动：每收到一份新状态就比对一次，不一致才动手。
-   * 所以它是收敛的 —— 本机同步完自己也会上报，下一轮比对就一致了，不会来回弹。
+   * 由两条路径驱动：`devices` 广播到达时立刻比对一次，以及跟随期间每 250ms 的
+   * 本地节拍。后者是必需的 —— 广播是稀疏的，两次广播之间目标仍在走，只靠事件
+   * 比对会让本机以自己的时钟自由漂移，等下一次广播才被拽回来。
    *
-   * 两端各自缓冲、各自解码，偏差只能靠 seek 收拾，阈值因此放宽到秒级：
-   * 频繁 seek 带来的卡顿，比差个一两秒难受得多。
+   * 控制律分三段（阈值都是毫秒，不用秒）：死区 → 比例速率微调 → seek。
+   * 速率每个节拍重算，偏差一缩小修正量就跟着缩小，不会像固定 ±5% 那样追过头。
    */
   async function syncToLeader(): Promise<void> {
     if (!following.value || syncing) return;
@@ -938,9 +1171,22 @@ export const useConnectStore = defineStore('connect', () => {
           sources: state.track.sources,
           vip: state.track.vip,
         });
-        const at = positionOf(state);
-        if (at > 0.5) player.seek(at);
+        // 取流是异步的（要解析地址），await 期间目标已经往前走了一段。
+        // 目标位置必须在**取流完成之后**再算，否则 seek 到的是换歌刚开始时的旧位置。
+        const at = followPositionNow() ?? positionOf(state);
+        /*
+         * 开一段起播稳定窗口：起播残差常落在 120~800ms，按正常规则只会用 5%
+         * 速率慢慢追；窗口内改用 200ms 的 seek 阈值、500ms 冷却，按实测偏差补 seek。
+         */
+        settleUntil = performance.now() + FOLLOW_SETTLE_MS;
+        settleSeeks = 0;
+        if (at > 0.5) {
+          player.seek(at);
+          lastFollowSeekAt = performance.now();
+          settleSeeks = 1;
+        }
         if (!state.playing) player.pause();
+        player.setPlaybackRate(1);
       } catch {
         // 取流失败（版权限制、对方没绑账号等）：放弃这一轮，下次广播还会再试。
       } finally {
@@ -953,17 +1199,53 @@ export const useConnectStore = defineStore('connect', () => {
     if (state.playing && !player.playing) player.play();
     else if (!state.playing && player.playing) player.pause();
 
-    const expected = positionOf(state);
-    const drift = player.currentTime - expected;
+    const expected = followPositionNow() ?? positionOf(state);
+    // 读元素时钟而不是 timeupdate 刷新的 currentTime：后者最多差 250ms，窗口内足够触发误判。
+    const drift = player.preciseTime() - expected;
+    const absDrift = Math.abs(drift);
+    const now = performance.now();
+    const settling = now < settleUntil;
 
-    if (Math.abs(drift) > SYNC_SEEK_S) {
+    const seekThreshold = (settling ? FOLLOW_SETTLE_SEEK_MS : FOLLOW_SEEK_MS) / 1000;
+    const cooldown = settling ? FOLLOW_SETTLE_COOLDOWN_MS : FOLLOW_SEEK_COOLDOWN_MS;
+
+    /*
+     * seek 之后的冷却：跳转命令与 currentTime 更新都有延迟，这段时间里读到的偏差
+     * 还是旧值。不加冷却就会连着 seek 好几次，形成「seek 风暴」。
+     */
+    if (now - lastFollowSeekAt < cooldown) {
+      player.setPlaybackRate(1);
+      return;
+    }
+
+    if (absDrift > seekThreshold) {
+      /*
+       * 稳定窗口内必须等本地真正出声：装载 / 缓冲期间 `currentTime` 还不走，
+       * 这时 seek 会被播放器吞掉，或者干脆打断起播。
+       */
+      if (settling && state.playing && !player.playing) {
+        player.setPlaybackRate(1);
+        return;
+      }
+      // 次数用完就先收手，避免缓冲不完成时在窗口里反复 seek。
+      if (settling && settleSeeks >= FOLLOW_SETTLE_SEEK_LIMIT) {
+        player.setPlaybackRate(1);
+        return;
+      }
       // 差太多：直接跳过去，靠微调要追几十秒。
       player.seek(expected);
       player.setPlaybackRate(1);
-    } else if (Math.abs(drift) > SYNC_TRIM_S) {
-      // 差得不多：用一点点速率差慢慢追。听不出来，也不会卡。
-      player.setPlaybackRate(drift > 0 ? 1 - TRIM_RATE : 1 + TRIM_RATE);
+      lastFollowSeekAt = now;
+      if (settling) settleSeeks += 1;
+      return;
+    }
+
+    if (state.playing && absDrift > FOLLOW_DEADBAND_MS / 1000) {
+      // 比例控制：偏差越大追得越快，偏差一小修正量立刻跟着缩，不会过冲。
+      const adjust = Math.min(FOLLOW_TRIM_MAX, (absDrift * FOLLOW_TRIM_GAIN));
+      player.setPlaybackRate(drift > 0 ? 1 - adjust : 1 + adjust);
     } else {
+      // 暂停中不做速率追赶：速率只对「正在走的进度」起作用。
       player.setPlaybackRate(1);
     }
   }
@@ -990,23 +1272,27 @@ export const useConnectStore = defineStore('connect', () => {
      * 而且面板上「跟随它」和「跟随我」会同时点亮，看起来就像个 bug。
      */
     if (source.state?.following === deviceId.value) void control(source.deviceId, 'unfollow');
-    leaderMissingSince = null;
-    following.value = source.deviceId;
+    beginFollowing(source.deviceId);
     toast.success(
       sourceId === device.deviceId
         ? `已跟随「${source.name}」播放`
         : `「${device.name}」跟随的是「${source.name}」，已直接跟随源头`,
     );
-    void syncToLeader();
   }
 
-  function stopFollowing(): void {
+  function stopFollowing(quiet = false): void {
     if (!following.value) return;
     leaderMissingSince = null;
+    followAnchor = null;
+    lastFollowSeekAt = 0;
+    settleUntil = 0;
+    settleSeeks = 0;
     following.value = null;
+    stopFollowTick();
+    stopClockRefresh();
     // 别把追赶用的速率留在身上。
     usePlayerStore().setPlaybackRate(1);
-    toast.info('已停止跟随');
+    if (!quiet) toast.info('已停止跟随');
   }
 
   /**

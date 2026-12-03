@@ -454,13 +454,44 @@ export function disconnectUserDevices(userId: string): void {
   for (const session of [...devices.values()]) session.detach();
 }
 
+/**
+ * `from` 是否已经在（直接或间接地）跟随 `target`。
+ *
+ * `follow` 指令的语义是「让 target 跟随 from」。如果 from 本来就跟着 target
+ * （或沿跟随链绕回了 target），转发出去就会形成环：两边都是镜像、谁都没有源头，
+ * 有偏差时只会互相拉扯。客户端自己也拦了一道，但两端几乎同时点下「跟随」时
+ * 本地检查会同时通过，只有在网关这一处（唯一的串行点）才拦得住。
+ */
+function isFollowingTransitively(userId: string, from: string, target: string): boolean {
+  const devices = registry.get(userId);
+  if (!devices) return false;
+
+  const seen = new Set<string>();
+  let current = from;
+  for (;;) {
+    if (seen.has(current)) return false;
+    seen.add(current);
+    const next = devices.get(current)?.state?.following;
+    if (!next) return false;
+    if (next === target) return true;
+    current = next;
+  }
+}
+
 /** 把一条控制指令转发给目标设备。 */
 export function sendCommand(userId: string, input: CommandInput): void {
   const action = String(input.action ?? '').trim();
   if (!ACTIONS.has(action)) throw badRequest(`不支持的控制指令：${action}`, 'unknown_action');
 
-  const session = registry.get(userId)?.get(String(input.target ?? '').trim());
+  const target = String(input.target ?? '').trim();
+  const from = String(input.from ?? '').trim();
+  const session = registry.get(userId)?.get(target);
   if (!session) throw notFound('目标设备不在线', 'device_offline');
+
+  // 让 target 跟随 from：若 from 已经在跟随 target（含间接链），转发出去就成环了。
+  if (action === 'follow' && from && isFollowingTransitively(userId, from, target)) {
+    throw badRequest('会形成互相跟随的循环', 'follow_cycle');
+  }
 
   const payload = input.payload ?? null;
   // 「转移到该设备」会带上整个播放队列，所以要有个上限兜着。

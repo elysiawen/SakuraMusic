@@ -7,6 +7,7 @@ import { registerAdminRoutes } from './routes/admin';
 import { registerAuthRoutes } from './routes/auth';
 import { registerConnectRoutes } from './routes/connect';
 import { registerCredentialRoutes } from './routes/credentials';
+import { registerDownloadRoutes } from './routes/downloads';
 import { registerLibraryRoutes } from './routes/library';
 import { registerMusicRoutes } from './routes/music';
 import { registerPlatformRoutes } from './routes/platform';
@@ -139,6 +140,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerConnectRoutes(app);
   await registerRoomRoutes(app);
   await registerVipShareRoutes(app);
+  await registerDownloadRoutes(app);
   await registerAdminRoutes(app);
 
   return app;

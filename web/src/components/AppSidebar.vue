@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { apiRequest } from '@/api/client';
 import { PLATFORMS, PLATFORM_LABEL, type Platform } from '@/api/types';
 import { useCredentialStore } from '@/stores/credential';
 import { useLibraryStore } from '@/stores/library';
@@ -18,6 +19,48 @@ const navItems = [
   { name: 'library', label: '我的音乐', icon: 'heart' },
   { name: 'settings', label: '设置', icon: 'settings' },
 ];
+
+/**
+ * 客户端下载入口。
+ *
+ * 桌面端产物名里带构建日期，没法写死 href；由网关代为查询最新 Release 的资产，
+ * 网页端只访问自己的接口（国内直连 GitHub API 不稳定）。查询失败就退回 Releases 页。
+ */
+const downloads = ref([
+  {
+    label: '桌面客户端',
+    icon: 'laptop',
+    client: 'desktop' as const,
+    href: 'https://github.com/elysiawen/SakuraMusic-Desktop-Client/releases',
+  },
+  {
+    label: '安卓客户端',
+    icon: 'phone',
+    client: 'android' as const,
+    href: 'https://github.com/elysiawen/SakuraMusic-Andriod-Client/releases',
+  },
+]);
+
+interface DownloadsPayload {
+  desktop: { name: string; url: string; tag: string } | null;
+  android: { name: string; url: string; tag: string } | null;
+}
+
+async function resolveLatestDownloads() {
+  try {
+    const payload = await apiRequest<DownloadsPayload>('/api/downloads');
+    for (const item of downloads.value) {
+      const asset = payload[item.client];
+      if (asset?.url) item.href = asset.url;
+    }
+  } catch {
+    // 网关查询失败时保持 Releases 页兜底，不打扰用户。
+  }
+}
+
+onMounted(() => {
+  void resolveLatestDownloads();
+});
 
 /*
  * 只提示「还没绑定、而且用户还想用它」的平台：
@@ -53,6 +96,24 @@ const unboundPlatforms = computed<Platform[]>(() =>
         {{ item.label }}
       </RouterLink>
     </nav>
+
+    <template v-if="downloads.length > 0">
+      <div class="nav-group-title">客户端下载</div>
+      <!-- 窄屏会被 main.css 隐藏：横向导航条放不下这些入口。 -->
+      <nav class="stack sidebar-downloads" style="gap: 2px">
+        <a
+          v-for="item in downloads"
+          :key="item.href"
+          class="nav-item"
+          :href="item.href"
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          <AppIcon :name="item.icon" :size="17" />
+          {{ item.label }}
+        </a>
+      </nav>
+    </template>
 
     <template v-if="unboundPlatforms.length > 0">
       <div class="nav-group-title">未绑定账号</div>

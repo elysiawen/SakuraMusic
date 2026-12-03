@@ -172,6 +172,14 @@ export const usePlayerStore = defineStore('player', () => {
   /** 非空 = 这份队列是电台流，快见底时会自动续歌，且不循环回旧歌。 */
   const radio = ref<RadioState | null>(null);
   const playing = ref(false);
+  /**
+   * 每次**真正出声**就 +1（`playing` 事件：缓冲结束、音频时钟开始走）。
+   *
+   * `playing` 在 `play` 事件就置 true 了，那只是「已请求播放」；用来上报状态的话，
+   * 起播那一刻的锚点会提前到缓冲开始之前，跟随端据此推算就会一直快半拍到一拍。
+   * 多设备上报监听这个计数，在真正出声后再补报一次准确的位置。
+   */
+  const playbackStarts = ref(0);
   const loading = ref(false);
   const error = ref('');
   /**
@@ -688,6 +696,7 @@ export const usePlayerStore = defineStore('player', () => {
     });
     element.addEventListener('playing', () => {
       loading.value = false;
+      playbackStarts.value += 1;
     });
     element.addEventListener('ended', () => {
       // 「一起听」接管时（返回 true）由房间统一切歌，不走本地逻辑。
@@ -1566,6 +1575,8 @@ export const usePlayerStore = defineStore('player', () => {
     queue,
     index,
     playing,
+    /** 真正出声的次数（缓冲结束 / 从卡顿恢复都会 +1），多设备上报用它补报准确位置。 */
+    playbackStarts,
     loading,
     error,
     /** 最近一次播放失败的分类信号：'一起听'据此决定是否全员跳过。 */

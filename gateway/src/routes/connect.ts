@@ -47,4 +47,16 @@ export async function registerConnectRoutes(app: FastifyInstance): Promise<void>
       return { ok: true };
     },
   );
+
+  /**
+   * 对时。
+   *
+   * `hello` / `devices` 里也带 `serverNow`，但那是**单程**估算：投递延迟会整体
+   * 算进偏移里，误差就是一个单程网络延迟。跟随同步卡在几十毫秒的量级上，
+   * 所以客户端用这个接口做往返测量（连采几次取 RTT 最小的一条），把误差压到 RTT/2。
+   */
+  app.post('/api/connect/time', async (request) => {
+    await requireUser(request);
+    return { serverNow: Date.now() };
+  });
 }

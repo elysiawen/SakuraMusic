@@ -116,6 +116,7 @@
 | 接口 | 说明 |
 |---|---|
 | `GET /api/health` | 探活 |
+| `GET /api/downloads` | 最新客户端安装包直链（网关代查 GitHub Release 并套公共加速前缀，缓存 10 分钟，失败时返回 `null`） |
 | `POST /api/auth/register` | 注册 |
 | `POST /api/auth/login` | 登录 |
 | `POST /api/auth/logout` | 登出（未登录调用也返回成功） |
