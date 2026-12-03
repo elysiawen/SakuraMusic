@@ -65,8 +65,33 @@ export function displayName(user: { nickname?: string | null; username: string }
 export function describeUserAgent(ua: string | null): string {
   if (!ua) return '未知设备';
 
-  // 桌面端 BFF 会写死 `SakuraDesktop/<版本>`，安卓端走 OkHttp（默认 `okhttp/<版本>`）；
-  // 这两者要在浏览器关键词之前识别，否则都会被归成「浏览器」。
+  /*
+   * 统一格式：`SakuraMusic/<版本> (<Client>; <Platform>; <Extra>)`。
+   * 网页端因为浏览器限制改不了 UA，格式里没有版本，冗余信息放在第三个字段。
+   */
+  const tagged = ua.match(/^SakuraMusic(?:\/([^\s(]+))?\s*\(([^)]*)\)/i);
+  if (tagged) {
+    const parts = tagged[2]
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const client = (parts[0] ?? '').toLowerCase();
+    const platform = parts[1] ?? '';
+    const extra = parts[2] ?? '';
+    if (client === 'desktop') {
+      return platform ? `桌面客户端 · ${platform}` : '桌面客户端';
+    }
+    if (client === 'android') {
+      const version = /^\d/.test(platform) ? `Android ${platform}` : platform || 'Android';
+      return `安卓客户端 · ${version}`;
+    }
+    if (client === 'web') {
+      const details = [platform, extra].filter(Boolean).join(' · ');
+      return details ? `网页端 · ${details}` : '网页端';
+    }
+  }
+
+  // 旧格式：已发布的桌面端 / 安卓端仍可能留在历史会话里。
   if (/^SakuraDesktop\//i.test(ua)) return '桌面客户端';
   if (/^okhttp\//i.test(ua)) return '安卓客户端';
 

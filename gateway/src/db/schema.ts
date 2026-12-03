@@ -206,4 +206,21 @@ create unique index if not exists vip_shares_grantee_platform_key
   on vip_shares (grantee_user_id, platform);
 create index if not exists vip_shares_owner_idx
   on vip_shares (owner_user_id, created_at desc);
+
+-- 扫码登录：网页 / 桌面端创建一次性二维码，手机端已登录账号扫码并确认。
+--
+-- token 只存 sha256：二维码里是明文，库里是哈希，库被拖走也换不了登录态。
+-- 状态机 pending → scanned → confirmed → consumed；过期按 expires_at 现算，不依赖定时任务。
+create table if not exists qr_login_requests (
+  token_hash   text        primary key,
+  user_id      bigint      references users(id) on delete cascade,
+  status       text        not null default 'pending',
+  user_agent   text        not null default '',
+  ip           text        not null default '',
+  created_at   timestamptz not null default now(),
+  expires_at   timestamptz not null,
+  scanned_at   timestamptz,
+  confirmed_at timestamptz
+);
+create index if not exists qr_login_requests_expires_idx on qr_login_requests (expires_at);
 `;

@@ -219,13 +219,33 @@ export async function login(
   return toPublicUser(user);
 }
 
+/**
+ * 扫码登录：手机端确认后由网页 / 桌面端换取会话。
+ *
+ * 调用方（qrLogin）已经完成二维码状态校验，这里只负责最后一次账号检查并写 session。
+ */
+export async function loginByUserId(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  userId: string,
+): Promise<PublicUser> {
+  const user = await one<UserRow>('select * from users where id = $1', [userId]);
+  if (!user) throw notFound('用户不存在', 'user_not_found');
+  if (user.disabled_at) throw forbidden('账号已被禁用，请联系管理员', 'account_disabled');
+  await createSession(request, reply, user.id);
+  return toPublicUser(user);
+}
+
 async function createSession(request: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
   const expiresAt = sessionExpiry(new Date(now), now);
+  // 统一客户端标识优先：浏览器不允许改 UA，网页端只能用自定义头。
+  const clientTag = String(request.headers['x-sakura-client'] ?? '').trim();
+  const userAgent = (clientTag || String(request.headers['user-agent'] ?? '')).slice(0, 255);
   await execute(
     `insert into sessions (user_id, token_hash, user_agent, expires_at) values ($1, $2, $3, $4)`,
-    [userId, hashToken(token), String(request.headers['user-agent'] ?? '').slice(0, 255), expiresAt],
+    [userId, hashToken(token), userAgent, expiresAt],
   );
   writeSessionCookie(reply, token, expiresAt);
 }

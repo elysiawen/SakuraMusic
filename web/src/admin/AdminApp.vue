@@ -33,6 +33,8 @@ const activeTab = ref<AdminTab>(adminTabFromPath(window.location.pathname));
 /** 手机端抽屉：与桌面端同一套侧边栏，只是通过三条杠打开。 */
 const drawerOpen = ref(false);
 const checking = ref(true);
+/** 普通用户误入后正在跳回主站：用来盖住登录卡片，避免跳转前闪现。 */
+const redirecting = ref(false);
 const loginName = ref('');
 const loginPassword = ref('');
 const loggingIn = ref(false);
@@ -41,6 +43,8 @@ const error = ref('');
 /** 普通用户误入管理后台：不渲染任何管理内容，直接送回主站。 */
 function redirectNonAdmin(next: SakuraUser | null): boolean {
   if (next && next.role !== 'admin') {
+    // 先挂上占位再导航：导航不是同步完成的，否则会闪一下登录卡片。
+    redirecting.value = true;
     window.location.replace('/');
     return true;
   }
@@ -66,6 +70,8 @@ async function check(): Promise<void> {
 async function refreshUser(): Promise<void> {
   try {
     const result = await authApi.me();
+    // 自己在别处被降级成普通用户时，同样不能继续留在管理界面。
+    if (redirectNonAdmin(result.user)) return;
     user.value = result.user;
   } catch {
     // 刷新失败就保留旧信息，不影响当前操作。
@@ -212,7 +218,9 @@ onUnmounted(() => {
     </aside>
 
     <main class="admin-main">
-      <div v-if="checking" class="admin-center muted">正在确认登录状态…</div>
+      <div v-if="redirecting" class="admin-center muted">正在返回主站…</div>
+
+      <div v-else-if="checking" class="admin-center muted">正在确认登录状态…</div>
 
       <form v-else-if="!user" class="admin-login" @submit.prevent="login">
         <div class="admin-login-head">

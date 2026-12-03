@@ -1,11 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { currentUser, requireUser, toPublicUser } from '../services/users';
 import * as users from '../services/users';
+import * as qr from '../services/qrLogin';
 
 interface CredentialsBody {
   username?: string;
   password?: string;
   nickname?: string;
+}
+
+interface QrParams {
+  token: string;
 }
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
@@ -28,6 +33,37 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/auth/logout', async (request, reply) => {
     await users.logout(request, reply);
+    return { ok: true };
+  });
+
+  /*
+   * 扫码登录：网页 / 桌面端创建二维码并轮询，手机端扫码 + 确认。
+   * 创建、查询、换取会话都不需要登录；scan / confirm 必须带着手机端自己的会话。
+   */
+  app.post('/api/auth/qr', async (request) => qr.createQrLogin(request));
+
+  app.get<{ Params: QrParams }>('/api/auth/qr/:token', async (request) =>
+    qr.qrStatus(request.params.token),
+  );
+
+  app.post<{ Params: QrParams }>('/api/auth/qr/:token/scan', async (request) => {
+    const user = await requireUser(request);
+    return { device: await qr.scanQr(request.params.token, user) };
+  });
+
+  app.post<{ Params: QrParams }>('/api/auth/qr/:token/confirm', async (request) => {
+    const user = await requireUser(request);
+    await qr.confirmQr(request.params.token, user);
+    return { ok: true };
+  });
+
+  app.post<{ Params: QrParams }>('/api/auth/qr/:token/login', async (request, reply) => {
+    const user = await qr.consumeQr(request, reply, request.params.token);
+    return { user };
+  });
+
+  app.delete<{ Params: QrParams }>('/api/auth/qr/:token', async (request) => {
+    await qr.cancelQr(request.params.token);
     return { ok: true };
   });
 

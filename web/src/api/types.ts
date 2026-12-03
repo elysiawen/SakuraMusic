@@ -670,3 +670,36 @@ export function qualityLabel(quality: Quality, platform?: Platform): string {
   if (platform === 'qq') return QQ_QUALITY_SHORT[quality] ?? QUALITY_LABEL[quality];
   return QUALITY_LABEL[quality];
 }
+
+/* ------------------------------ 扫码登录 ------------------------------ */
+
+export type QrLoginStatus =
+  | 'pending'
+  | 'scanned'
+  | 'confirmed'
+  | 'consumed'
+  | 'expired'
+  | 'cancelled';
+
+export interface QrDeviceInfo {
+  /** 服务端归纳好的展示名，例如「Chrome · Windows」。 */
+  name: string;
+  userAgent: string;
+  ip: string;
+  createdAt: string;
+}
+
+export interface QrCreateResult {
+  token: string;
+  /** 二维码内容，手机端按 `sakura-music://qr-login` 解析。 */
+  payload: string;
+  expiresAt: string;
+}
+
+export interface QrLoginState {
+  status: QrLoginStatus;
+  expiresAt: string;
+  device: QrDeviceInfo;
+  /** 已被手机扫码时，创建方能看到是谁扫的。 */
+  user: { username: string; nickname: string; avatar: string | null } | null;
+}

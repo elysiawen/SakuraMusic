@@ -31,6 +31,39 @@ function toBase64Url(text: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/**
+ * 统一的客户端标识。
+ *
+ * 浏览器不允许改 User-Agent，所以网页端用一个自定义头；网关记录会话时优先取它。
+ * 格式与桌面 / 安卓保持一致：`SakuraMusic (<Client>; <Platform>; <Extra>)`。
+ */
+function clientTag(): string {
+  if (typeof navigator === 'undefined') return 'SakuraMusic (Web)';
+  const ua = navigator.userAgent;
+  const platform = /Windows/.test(ua)
+    ? 'Windows'
+    : /Mac OS X/.test(ua)
+      ? 'macOS'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /iPhone|iPad/.test(ua)
+          ? 'iOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : '';
+  const parts = ['Web', platform, browser].filter(Boolean).join('; ');
+  return `SakuraMusic (${parts})`;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -51,6 +84,7 @@ function buildQuery(query: RequestOptions['query']): string {
 /** 统一的接口请求封装：自动携带会话 Cookie 与本机凭据头。 */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
+  headers['X-Sakura-Client'] = clientTag();
   const localCookies = getLocalCookieMap();
   if (Object.keys(localCookies).length > 0) {
     headers['X-Sakura-Credential'] = toBase64Url(JSON.stringify(localCookies));

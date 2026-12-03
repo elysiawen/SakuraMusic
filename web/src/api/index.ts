@@ -27,6 +27,8 @@ import type {
   SakuraUser,
   PlatformManifest,
   PreferenceEntry,
+  QrCreateResult,
+  QrLoginState,
   SearchResult,
   SearchType,
   ServerCredential,
@@ -57,6 +59,18 @@ export const authApi = {
   /** 删除账户及全部数据，不可恢复；需携带密码验证。 */
   deleteAccount: (password: string) =>
     apiRequest<{ ok: boolean }>('/api/auth/account', { method: 'DELETE', body: { password } }),
+
+  /* 扫码登录：网页端创建二维码并轮询，手机端负责扫码确认。 */
+  qrCreate: () => apiRequest<QrCreateResult>('/api/auth/qr', { method: 'POST' }),
+  qrStatus: (token: string) =>
+    apiRequest<QrLoginState>(`/api/auth/qr/${encodeURIComponent(token)}`),
+  /** 二维码被手机确认后，用同一个 token 换会话（服务端只允许消费一次）。 */
+  qrLogin: (token: string) =>
+    apiRequest<{ user: SakuraUser }>(`/api/auth/qr/${encodeURIComponent(token)}/login`, {
+      method: 'POST',
+    }),
+  qrCancel: (token: string) =>
+    apiRequest<{ ok: boolean }>(`/api/auth/qr/${encodeURIComponent(token)}`, { method: 'DELETE' }),
 };
 
 /* ------------------------------ 凭据 ------------------------------ */

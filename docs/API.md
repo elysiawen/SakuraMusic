@@ -119,6 +119,10 @@
 | `POST /api/auth/register` | 注册 |
 | `POST /api/auth/login` | 登录 |
 | `POST /api/auth/logout` | 登出（未登录调用也返回成功） |
+| `POST /api/auth/qr` | 创建扫码登录二维码 |
+| `GET /api/auth/qr/:token` | 查询扫码登录状态 |
+| `POST /api/auth/qr/:token/login` | 扫码确认后换取会话 |
+| `DELETE /api/auth/qr/:token` | 取消扫码登录 |
 | `GET /api/auth/me` | 当前用户；**未登录返回 200 + `user: null`**，不报错 |
 | `GET /api/stream` | 音频流；用 URL 里的令牌鉴权，**不看会话 Cookie** |
 
@@ -135,6 +139,18 @@
 | 有效期 | 滑动续期，窗口 `SESSION_DAYS`（默认 30 天），上限 `SESSION_MAX_DAYS`（默认不限制） |
 
 客户端只需像浏览器一样保存并回传 Cookie 即可。登录 / 注册成功时由 `Set-Cookie` 下发。
+
+**客户端标识**：会话记录里的 `user_agent` 优先取 `X-Sakura-Client`，其次取 `User-Agent`。
+网页端因为浏览器限制改不了 UA，会用自定义头携带统一格式：
+
+| 客户端 | 标识 |
+|---|---|
+| 桌面端 | `User-Agent: SakuraMusic/<版本> (Desktop; Windows)` |
+| 安卓端 | `User-Agent: SakuraMusic/<版本> (Android; 14)` |
+| 网页端 | `X-Sakura-Client: SakuraMusic (Web; Windows; Chrome)` |
+
+管理端会把它归纳成「桌面客户端 · Windows」「安卓客户端 · Android 14」「网页端 · Windows · Chrome」。
+旧版客户端的 `SakuraDesktop/<版本>`、`okhttp/<版本>` 仍然识别，历史会话不会变成「未知设备」。
 
 **滑动续期**：每次需要鉴权的请求都会检查会话剩余寿命，不足窗口一半时，服务端把
 `sessions.expires_at` 续满 `SESSION_DAYS` 并同步用 `Set-Cookie` 延长 Cookie 的 `expires`。
@@ -503,6 +519,56 @@ X-Sakura-Credential: <base64url(JSON)>
 
 - **认证**：是
 - **响应**：`{ "ok": true }`，并清除 Cookie（服务端会话行同时删除）
+
+### 扫码登录
+
+网页端与桌面端创建二维码，手机端已登录账号扫码并确认；创建方轮询状态，确认后换取会话。
+二维码内容为 `sakura-music://qr-login?token=<token>`，有效期 **2 分钟**，token 只能消费一次。
+状态机：`pending → scanned → confirmed → consumed`，另有 `expired` / `cancelled`。
+
+#### `POST /api/auth/qr` — 创建二维码
+
+- **认证**：否
+- **响应**：`{ "token": "...", "payload": "sakura-music://qr-login?token=...", "expiresAt": "ISO" }`
+- **说明**：记录创建方的 UA 与 IP，手机端确认前会展示「Chrome · Windows」这类设备名。
+
+#### `GET /api/auth/qr/:token` — 查询状态
+
+- **认证**：否
+- **响应**：
+
+```json
+{
+  "status": "pending | scanned | confirmed | consumed | expired | cancelled",
+  "expiresAt": "ISO",
+  "device": { "name": "Chrome · Windows", "userAgent": "...", "ip": "...", "createdAt": "ISO" },
+  "user": { "username": "...", "nickname": "...", "avatar": null }
+}
+```
+
+- `user` 只在已扫码后出现；创建方建议每 1.4 秒轮询一次。
+
+#### `POST /api/auth/qr/:token/scan` — 手机端扫码
+
+- **认证**：是（手机端自己的会话）
+- **响应**：`{ "device": { ... } }`，`device.name` 是待登录设备的展示名
+- **说明**：把当前账号绑定到二维码，等待用户确认；已被其他账号扫描返回 `403 qr_claimed`。
+
+#### `POST /api/auth/qr/:token/confirm` — 手机端确认
+
+- **认证**：是，且必须是扫描该二维码的账号
+- **响应**：`{ "ok": true }`
+
+#### `POST /api/auth/qr/:token/login` — 创建方换取会话
+
+- **认证**：否（token 即凭证）
+- **响应**：`{ "user": PublicUser }` + `Set-Cookie`
+- **失败**：`400 qr_expired` / `qr_cancelled` / `qr_used` / `qr_not_ready`，`404 qr_not_found`
+
+#### `DELETE /api/auth/qr/:token` — 取消
+
+- **认证**：否
+- **响应**：`{ "ok": true }`（只取消 `pending` / `scanned`）
 
 #### `GET /api/auth/me` — 当前用户
 

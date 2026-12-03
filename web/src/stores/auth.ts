@@ -59,6 +59,18 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** 扫码登录：二维码已被手机确认，用 token 换取会话。 */
+  async function loginWithQr(token: string): Promise<void> {
+    loading.value = true;
+    try {
+      const result = await authApi.qrLogin(token);
+      user.value = result.user;
+      await refreshSocialCounts();
+    } finally {
+      loading.value = false;
+    }
+  }
+
   /**
    * 会话在服务端已失效（过期 / 被吊销）时的收尾：只清认证态。
    * 与 clearSession 不同，这里保留播放器队列和「仅本机」凭据——用户马上会重新登录，
@@ -127,6 +139,7 @@ export const useAuthStore = defineStore('auth', () => {
     expireSession,
     login,
     register,
+    loginWithQr,
     logout,
     updateProfile,
     changePassword,
