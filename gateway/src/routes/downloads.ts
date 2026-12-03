@@ -18,6 +18,9 @@ const ANDROID_ASSET = /\.apk$/i;
 
 /** 查询结果缓存时间：避免每次页面加载都打 GitHub API（未认证只有 60 次/小时）。 */
 const CACHE_TTL_MS = 10 * 60_000;
+
+/** 两个仓库都没查到时只缓存 1 分钟，给网络抖动留一次快速重试的机会。 */
+const FAILURE_RETRY_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 8_000;
 
 interface DownloadAsset {
@@ -91,9 +94,13 @@ export async function registerDownloadRoutes(app: FastifyInstance): Promise<void
         desktop: latest.desktop ?? cached?.payload.desktop ?? null,
         android: latest.android ?? cached?.payload.android ?? null,
       };
-      cached = { at: now, payload: merged };
+      const found = merged.desktop !== null || merged.android !== null;
+      cached = { at: found ? now : now - CACHE_TTL_MS + FAILURE_RETRY_MS, payload: merged };
     }
-    reply.header('Cache-Control', 'public, max-age=300');
+    reply.header(
+      'Cache-Control',
+      cached.payload.desktop || cached.payload.android ? 'public, max-age=300' : 'no-store',
+    );
     return reply.send(cached.payload);
   });
 }
