@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { apiRequest } from '@/api/client';
+import { computed, onMounted } from 'vue';
 import { PLATFORMS, PLATFORM_LABEL, type Platform } from '@/api/types';
+import { useClientDownloads } from '@/composables/useClientDownloads';
 import { useCredentialStore } from '@/stores/credential';
 import { useLibraryStore } from '@/stores/library';
 import { usePreferencesStore } from '@/stores/preferences';
@@ -25,41 +25,12 @@ const navItems = [
  *
  * 桌面端产物名里带构建日期，没法写死 href；由网关代为查询最新 Release 的资产，
  * 网页端只访问自己的接口（国内直连 GitHub API 不稳定）。查询失败就退回 Releases 页。
+ * 手机端首页横幅复用同一份数据（见 useClientDownloads）。
  */
-const downloads = ref([
-  {
-    label: '桌面客户端',
-    icon: 'laptop',
-    client: 'desktop' as const,
-    href: 'https://github.com/elysiawen/SakuraMusic-Desktop-Client/releases',
-  },
-  {
-    label: '安卓客户端',
-    icon: 'phone',
-    client: 'android' as const,
-    href: 'https://github.com/elysiawen/SakuraMusic-Andriod-Client/releases',
-  },
-]);
-
-interface DownloadsPayload {
-  desktop: { name: string; url: string; tag: string } | null;
-  android: { name: string; url: string; tag: string } | null;
-}
-
-async function resolveLatestDownloads() {
-  try {
-    const payload = await apiRequest<DownloadsPayload>('/api/downloads');
-    for (const item of downloads.value) {
-      const asset = payload[item.client];
-      if (asset?.url) item.href = asset.url;
-    }
-  } catch {
-    // 网关查询失败时保持 Releases 页兜底，不打扰用户。
-  }
-}
+const { downloads, load: loadDownloads } = useClientDownloads();
 
 onMounted(() => {
-  void resolveLatestDownloads();
+  void loadDownloads();
 });
 
 /*

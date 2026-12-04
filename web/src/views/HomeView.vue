@@ -29,6 +29,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import PlaylistCard from '@/components/PlaylistCard.vue';
 import RadioCard from '@/components/RadioCard.vue';
 import TrackRail from '@/components/TrackRail.vue';
+import { useClientDownloads } from '@/composables/useClientDownloads';
 import { useToast } from '@/composables/useToast';
 import { useAuthStore } from '@/stores/auth';
 import { useCredentialStore } from '@/stores/credential';
@@ -128,6 +129,27 @@ async function load(force = false): Promise<void> {
 onMounted(() => {
   void load();
 });
+
+/*
+ * 手机端的客户端下载横幅。
+ *
+ * 只在窄屏展示（侧栏里的下载入口在窄屏被隐藏），关闭后记在本地，
+ * 避免每次进首页都再弹一次。桌面端有侧栏入口，横幅由 CSS 隐藏。
+ */
+const DOWNLOAD_BANNER_DISMISSED_KEY = 'sakura.home.downloadBannerDismissed';
+
+const bannerVisible = ref(localStorage.getItem(DOWNLOAD_BANNER_DISMISSED_KEY) !== '1');
+const { downloads, load: loadDownloads } = useClientDownloads();
+const androidDownload = computed(() => downloads.value.find((item) => item.client === 'android'));
+
+function dismissDownloadBanner(): void {
+  bannerVisible.value = false;
+  localStorage.setItem(DOWNLOAD_BANNER_DISMISSED_KEY, '1');
+}
+
+onMounted(() => {
+  void loadDownloads();
+});
 </script>
 
 <template>
@@ -142,6 +164,39 @@ onMounted(() => {
       <button class="btn" type="button" :disabled="loading" @click="load(true)">
         <AppIcon name="refresh" :size="14" :class="{ spin: loading }" />
         换一批
+      </button>
+    </section>
+
+    <!-- 手机端下载客户端的横幅：桌面端由 CSS 隐藏（侧栏已有入口）。 -->
+    <section v-if="bannerVisible && downloads.length > 0" class="download-banner glass">
+      <div class="download-banner-copy">
+        <AppIcon name="phone" :size="19" />
+        <div class="stack" style="gap: 2px; min-width: 0">
+          <strong>下载客户端，体验更完整</strong>
+          <span class="muted" style="font-size: 12px">
+            安卓客户端支持后台播放与锁屏控制
+          </span>
+        </div>
+      </div>
+      <div class="download-banner-actions">
+        <a
+          v-if="androidDownload"
+          class="btn btn-primary"
+          :href="androidDownload.href"
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          <AppIcon name="download" :size="14" />
+          下载
+        </a>
+      </div>
+      <button
+        class="icon-btn download-banner-close"
+        type="button"
+        aria-label="不再显示下载提示"
+        @click="dismissDownloadBanner"
+      >
+        <AppIcon name="close" :size="13" />
       </button>
     </section>
 
@@ -231,6 +286,54 @@ onMounted(() => {
   padding: 14px 18px;
   margin-bottom: 20px;
   border-radius: var(--radius);
+}
+
+/* 下载客户端横幅：默认隐藏，只在手机端（底部导航形态）出现。 */
+.download-banner {
+  display: none;
+}
+
+.download-banner-copy {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  /* 右上角留给关闭按钮，长标题不会钻到它下面。 */
+  padding-right: 26px;
+}
+
+.download-banner-actions {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+}
+
+.download-banner-actions .btn {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.download-banner-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+}
+
+@media (max-width: 860px) {
+  .download-banner {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 14px 12px;
+    margin-bottom: 16px;
+    border-radius: var(--radius);
+  }
 }
 
 .radio-grid {

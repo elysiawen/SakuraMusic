@@ -4,7 +4,12 @@ import { adminApi } from '@/api';
 import type { AdminSession } from '@/api/types';
 import AppIcon from '@/components/AppIcon.vue';
 import AdminPageHeader from '@/admin/pages/AdminPageHeader.vue';
-import { adminErrorMessage, describeUserAgent } from '@/admin/shared';
+import {
+  ADMIN_DEFAULT_PAGE_SIZE,
+  ADMIN_PAGE_SIZES,
+  adminErrorMessage,
+  describeUserAgent,
+} from '@/admin/shared';
 import { useConfirm } from '@/composables/useConfirm';
 import { useToast } from '@/composables/useToast';
 import { formatSessionTime } from '@/utils/format';
@@ -17,13 +22,13 @@ const confirm = useConfirm();
 const sessions = ref<AdminSession[]>([]);
 const sessionsTotal = ref(0);
 const sessionsPage = ref(1);
-const sessionsLimit = 30;
+const sessionsLimit = ref(ADMIN_DEFAULT_PAGE_SIZE);
 const sessionsLoading = ref(false);
 const sessionsError = ref('');
 const filters = reactive({ query: '', status: '' as '' | 'active' | 'expired' });
 const revoking = ref<string | null>(null);
 
-const pageCount = computed(() => Math.max(1, Math.ceil(sessionsTotal.value / sessionsLimit)));
+const pageCount = computed(() => Math.max(1, Math.ceil(sessionsTotal.value / sessionsLimit.value)));
 
 async function loadSessions(): Promise<void> {
   sessionsLoading.value = true;
@@ -33,7 +38,7 @@ async function loadSessions(): Promise<void> {
       query: filters.query.trim() || undefined,
       status: filters.status || undefined,
       page: sessionsPage.value,
-      limit: sessionsLimit,
+      limit: sessionsLimit.value,
     });
     sessions.value = result.items;
     sessionsTotal.value = result.total;
@@ -63,6 +68,13 @@ function goPage(page: number): void {
   const next = Math.min(pageCount.value, Math.max(1, page));
   if (next === sessionsPage.value) return;
   sessionsPage.value = next;
+  void loadSessions();
+}
+
+/** 切换每页条数：页码回到第一页，避免落在已不存在的页上。 */
+function changeSessionsLimit(event: Event): void {
+  sessionsLimit.value = Number((event.target as HTMLSelectElement).value);
+  sessionsPage.value = 1;
   void loadSessions();
 }
 
@@ -201,9 +213,22 @@ onActivated(() => void loadSessions());
         </div>
 
         <div class="admin-pagination">
-          <span class="muted">
-            共 {{ sessionsTotal }} 条 · 第 {{ sessionsPage }} / {{ pageCount }} 页
-          </span>
+          <div class="admin-page-meta">
+            <span class="muted">
+              共 {{ sessionsTotal }} 条 · 第 {{ sessionsPage }} / {{ pageCount }} 页
+            </span>
+            <label class="muted admin-page-size">
+              每页
+              <select
+                class="input admin-select"
+                :value="sessionsLimit"
+                :disabled="sessionsLoading"
+                @change="changeSessionsLimit"
+              >
+                <option v-for="size in ADMIN_PAGE_SIZES" :key="size" :value="size">{{ size }}</option>
+              </select>
+            </label>
+          </div>
           <div class="row" style="gap: 8px">
             <button
               class="btn btn-mini"

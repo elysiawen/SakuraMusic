@@ -13,6 +13,8 @@ import {
 import AppIcon from '@/components/AppIcon.vue';
 import AdminPageHeader from '@/admin/pages/AdminPageHeader.vue';
 import {
+  ADMIN_DEFAULT_PAGE_SIZE,
+  ADMIN_PAGE_SIZES,
   adminErrorMessage,
   credentialStatusColor,
   credentialStatusLabel,
@@ -32,13 +34,13 @@ const credTotal = ref(0);
 const credPage = ref(1);
 const credLoading = ref(false);
 const credError = ref('');
-const credLimit = 50;
+const credLimit = ref(ADMIN_DEFAULT_PAGE_SIZE);
 const credFilters = reactive<{ platform: '' | Platform; status: string }>({
   platform: '',
   status: '',
 });
 
-const credPageCount = computed(() => Math.max(1, Math.ceil(credTotal.value / credLimit)));
+const credPageCount = computed(() => Math.max(1, Math.ceil(credTotal.value / credLimit.value)));
 
 async function loadCredentials(): Promise<void> {
   credLoading.value = true;
@@ -48,7 +50,7 @@ async function loadCredentials(): Promise<void> {
       platform: credFilters.platform || undefined,
       status: credFilters.status || undefined,
       page: credPage.value,
-      limit: credLimit,
+      limit: credLimit.value,
     });
     credItems.value = result.items;
     credTotal.value = result.total;
@@ -67,6 +69,13 @@ function reloadCredentialsFromFirstPage(): void {
 function goCredPage(page: number): void {
   if (credLoading.value || page < 1 || page > credPageCount.value) return;
   credPage.value = page;
+  void loadCredentials();
+}
+
+/** 切换每页条数：页码回到第一页，避免落在已不存在的页上。 */
+function changeCredLimit(event: Event): void {
+  credLimit.value = Number((event.target as HTMLSelectElement).value);
+  credPage.value = 1;
   void loadCredentials();
 }
 
@@ -243,9 +252,22 @@ onActivated(() => {
         </div>
 
         <div class="admin-pagination">
-          <span class="muted">
-            共 {{ credTotal }} 条 · 第 {{ credPage }} / {{ credPageCount }} 页
-          </span>
+          <div class="admin-page-meta">
+            <span class="muted">
+              共 {{ credTotal }} 条 · 第 {{ credPage }} / {{ credPageCount }} 页
+            </span>
+            <label class="muted admin-page-size">
+              每页
+              <select
+                class="input admin-select"
+                :value="credLimit"
+                :disabled="credLoading"
+                @change="changeCredLimit"
+              >
+                <option v-for="size in ADMIN_PAGE_SIZES" :key="size" :value="size">{{ size }}</option>
+              </select>
+            </label>
+          </div>
           <div class="row" style="gap: 8px">
             <button
               class="btn btn-mini"

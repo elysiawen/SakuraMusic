@@ -11,6 +11,8 @@ import {
 import AppIcon from '@/components/AppIcon.vue';
 import AdminPageHeader from '@/admin/pages/AdminPageHeader.vue';
 import {
+  ADMIN_DEFAULT_PAGE_SIZE,
+  ADMIN_PAGE_SIZES,
   adminErrorMessage,
   credentialStatusColor,
   credentialStatusLabel,
@@ -39,9 +41,9 @@ const usersPage = ref(1);
 const usersLoading = ref(false);
 const usersError = ref('');
 const filters = reactive({ query: '', role: '', status: '' });
-const usersLimit = 20;
+const usersLimit = ref(ADMIN_DEFAULT_PAGE_SIZE);
 
-const usersPageCount = computed(() => Math.max(1, Math.ceil(usersTotal.value / usersLimit)));
+const usersPageCount = computed(() => Math.max(1, Math.ceil(usersTotal.value / usersLimit.value)));
 
 function isSelf(user: AdminUser): boolean {
   return Boolean(props.currentUserId) && props.currentUserId === user.id;
@@ -56,7 +58,7 @@ async function loadUsers(): Promise<void> {
       role: filters.role || undefined,
       status: filters.status || undefined,
       page: usersPage.value,
-      limit: usersLimit,
+      limit: usersLimit.value,
     });
     users.value = result.items;
     usersTotal.value = result.total;
@@ -85,6 +87,13 @@ function reloadUsersFromFirstPage(): void {
 function goUsersPage(page: number): void {
   if (usersLoading.value || page < 1 || page > usersPageCount.value) return;
   usersPage.value = page;
+  void loadUsers();
+}
+
+/** 切换每页条数：页码回到第一页，避免落在已不存在的页上。 */
+function changeUsersLimit(event: Event): void {
+  usersLimit.value = Number((event.target as HTMLSelectElement).value);
+  usersPage.value = 1;
   void loadUsers();
 }
 
@@ -412,9 +421,22 @@ async function deleteEditing(): Promise<void> {
         </div>
 
         <div class="admin-pagination">
-          <span class="muted">
-            共 {{ usersTotal }} 条 · 第 {{ usersPage }} / {{ usersPageCount }} 页
-          </span>
+          <div class="admin-page-meta">
+            <span class="muted">
+              共 {{ usersTotal }} 条 · 第 {{ usersPage }} / {{ usersPageCount }} 页
+            </span>
+            <label class="muted admin-page-size">
+              每页
+              <select
+                class="input admin-select"
+                :value="usersLimit"
+                :disabled="usersLoading"
+                @change="changeUsersLimit"
+              >
+                <option v-for="size in ADMIN_PAGE_SIZES" :key="size" :value="size">{{ size }}</option>
+              </select>
+            </label>
+          </div>
           <div class="row" style="gap: 8px">
             <button
               class="btn btn-mini"

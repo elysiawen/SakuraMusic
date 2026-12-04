@@ -1,6 +1,12 @@
 /** 管理后台各页面共用的小工具：错误码文案、状态映射、格式化。 */
 import { ApiError } from '@/api/client';
 
+/** 管理后台表格的每页条数选项：默认 10，可切到 30 / 50。 */
+export const ADMIN_PAGE_SIZES: readonly number[] = [10, 30, 50];
+
+/** 管理后台表格默认每页条数。 */
+export const ADMIN_DEFAULT_PAGE_SIZE: number = 10;
+
 /** 网关的管理端错误码 → 中文提示；未收录的退回服务端 message。 */
 const ADMIN_ERROR_TEXT: Record<string, string> = {
   admin_required: '需要管理员权限',

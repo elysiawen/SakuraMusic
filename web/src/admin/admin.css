@@ -557,6 +557,28 @@ body,
   font-size: 12px;
 }
 
+/* 分页栏左侧的统计与每页条数选择器。 */
+.admin-page-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.admin-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* 比筛选区的下拉窄一些，避免在窄屏里把翻页按钮挤下去。 */
+.admin-page-size .admin-select {
+  min-width: 64px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .admin-hint {
   margin: 0;
   padding: 28px 0;
@@ -938,8 +960,32 @@ body,
     justify-content: flex-end;
   }
 
+  /* 分页：统计与每页条数占一行，上一页 / 下一页并排铺满整行。 */
   .admin-pagination {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .admin-page-meta {
     justify-content: center;
+    gap: 8px 12px;
+  }
+
+  .admin-page-size .admin-select {
+    min-width: 72px;
+    padding: 6px 10px;
+  }
+
+  .admin-pagination > .row {
+    flex: 1 1 100%;
+    gap: 10px;
+  }
+
+  .admin-pagination > .row .btn {
+    flex: 1;
+    padding: 9px 12px;
+    font-size: 12.5px;
   }
 
   .admin-detail-head {

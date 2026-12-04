@@ -5,6 +5,8 @@ import type { AdminDevice } from '@/api/types';
 import AppIcon from '@/components/AppIcon.vue';
 import AdminPageHeader from '@/admin/pages/AdminPageHeader.vue';
 import {
+  ADMIN_DEFAULT_PAGE_SIZE,
+  ADMIN_PAGE_SIZES,
   DEVICE_KIND_LABEL,
   adminErrorMessage,
   deviceKey,
@@ -19,13 +21,13 @@ const confirm = useConfirm();
 const devices = ref<AdminDevice[]>([]);
 const devicesTotal = ref(0);
 const devicesPage = ref(1);
-const devicesLimit = 30;
+const devicesLimit = ref(ADMIN_DEFAULT_PAGE_SIZE);
 const devicesLoading = ref(false);
 const devicesError = ref('');
 const filters = reactive({ query: '', kind: '' as '' | 'web' | 'android' | 'windows' });
 const kicking = ref<string | null>(null);
 
-const pageCount = computed(() => Math.max(1, Math.ceil(devicesTotal.value / devicesLimit)));
+const pageCount = computed(() => Math.max(1, Math.ceil(devicesTotal.value / devicesLimit.value)));
 
 async function loadDevices(): Promise<void> {
   devicesLoading.value = true;
@@ -35,7 +37,7 @@ async function loadDevices(): Promise<void> {
       query: filters.query.trim() || undefined,
       kind: filters.kind || undefined,
       page: devicesPage.value,
-      limit: devicesLimit,
+      limit: devicesLimit.value,
     });
     devices.value = result.items;
     devicesTotal.value = result.total;
@@ -65,6 +67,13 @@ function goPage(page: number): void {
   const next = Math.min(pageCount.value, Math.max(1, page));
   if (next === devicesPage.value) return;
   devicesPage.value = next;
+  void loadDevices();
+}
+
+/** 切换每页条数：页码回到第一页，避免落在已不存在的页上。 */
+function changeDevicesLimit(event: Event): void {
+  devicesLimit.value = Number((event.target as HTMLSelectElement).value);
+  devicesPage.value = 1;
   void loadDevices();
 }
 
@@ -230,9 +239,22 @@ onActivated(() => void loadDevices());
         </div>
 
         <div class="admin-pagination">
-          <span class="muted">
-            共 {{ devicesTotal }} 条 · 第 {{ devicesPage }} / {{ pageCount }} 页
-          </span>
+          <div class="admin-page-meta">
+            <span class="muted">
+              共 {{ devicesTotal }} 条 · 第 {{ devicesPage }} / {{ pageCount }} 页
+            </span>
+            <label class="muted admin-page-size">
+              每页
+              <select
+                class="input admin-select"
+                :value="devicesLimit"
+                :disabled="devicesLoading"
+                @change="changeDevicesLimit"
+              >
+                <option v-for="size in ADMIN_PAGE_SIZES" :key="size" :value="size">{{ size }}</option>
+              </select>
+            </label>
+          </div>
           <div class="row" style="gap: 8px">
             <button
               class="btn btn-mini"
