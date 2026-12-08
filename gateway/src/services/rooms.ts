@@ -1172,13 +1172,8 @@ export function applyAction(
       break;
 
     case 'prev':
-      // 与本地播放器一致：播过一小段才回到本曲开头，否则真的切上一首。
-      if (room.position > 4) {
-        room.position = 0;
-        room.positionAt = Date.now();
-      } else {
-        advanceIndex(room, -1, true);
-      }
+      // 点「上一首」就是真的切上一首：不再「播过几秒先回本曲开头」，与本地播放器一致。
+      advanceIndex(room, -1, true);
       break;
 
     case 'playAt': {

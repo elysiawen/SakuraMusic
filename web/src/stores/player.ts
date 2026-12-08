@@ -1333,12 +1333,15 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  /**
+   * 切到上一首。
+   *
+   * 点「上一首」就是**真的切上一首**：没有「播过几秒先回本曲开头」那一步，
+   * 想重听本曲用进度条拖回开头。队首再往前绕到队尾，与 `next()` 的队尾回卷对称；
+   * 沿用的 `guard` 循环和 `next()` 一样是为了跳过确定放不出来的歌，不原地打转。
+   */
   async function prev(): Promise<void> {
     if (queue.value.length === 0) return;
-    if (currentTime.value > 4) {
-      seek(0);
-      return;
-    }
     for (let guard = 0; guard < queue.value.length; guard += 1) {
       index.value = index.value > 0 ? index.value - 1 : queue.value.length - 1;
       const key = queue.value[index.value]?.key;
