@@ -17,6 +17,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
 
 const isWindows = process.platform === 'win32';
@@ -40,6 +41,29 @@ if (!existsSync(entry)) {
   console.error(`[sakura] 未找到自建上游入口：${entry}`);
   process.exit(1);
 }
+
+// 端口占用预检：上一次的 python 若变成孤儿还占着端口，这里直接说清楚，
+// 而不是让 uvicorn 抛一句 EADDRINUSE 埋在日志里、外面看起来「启动成功但没生效」。
+await new Promise((done) => {
+  const probe = createConnection({ host, port: Number(port) });
+  probe.setTimeout(1500);
+  probe.once('connect', () => {
+    probe.destroy();
+    console.error(
+      `[sakura] 端口 ${host}:${port} 已被占用 —— 很可能上次的 QQ 上游没退干净（孤儿进程）。\n` +
+        `[sakura] 先清理再启动：pkill -f "qq-upstream/run.py"（Windows：taskkill /f /im python.exe 后核对）`,
+    );
+    process.exit(1);
+  });
+  probe.once('timeout', () => {
+    probe.destroy();
+    done();
+  });
+  probe.once('error', () => {
+    probe.destroy();
+    done();
+  });
+});
 
 if (!fromEnv && !fromVenv) {
   console.warn(
@@ -65,3 +89,25 @@ child.on('error', (error) => {
 });
 
 child.on('exit', (code) => process.exit(code ?? 0));
+
+// 转发信号：本脚本是「启动器」，真正的服务是它 spawn 出来的 python。
+//
+// 如果只杀启动器（宝塔停项目、pkill、Ctrl-C 都属于这种），python 会变成孤儿
+// 继续占着端口 —— 表现就是「重启了服务，但跑的还是旧代码」，而且新进程因为
+// 端口被占用起不来，日志里只有一句 EADDRINUSE，很容易被忽略。
+// 这里把信号显式转给 python，并等它真正退出后再退出自己，保证不留孤儿。
+let stopping = false;
+
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill(signal);
+      // 给 python 一点时间收尾（关 MQTT 长连接等），超时再强杀。
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 5000).unref();
+    }
+  });
+}
