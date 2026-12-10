@@ -1,7 +1,8 @@
+import { createServer as createNetServer, connect as netConnect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * 只挑一个局域网地址监听。
@@ -37,6 +38,76 @@ function devHost(): string {
   return pool[0]?.address ?? '127.0.0.1';
 }
 
+/**
+ * 给「只绑定了局域网网卡」的 dev server 补上回环入口。
+ *
+ * 上面把 host 收窄成单个内网 IP 之后，网卡只监听 192.168.x.y:5173，回环地址
+ * （127.0.0.1 / ::1）没有任何监听。而 `pnpm start:all` 和 README 提示用户打开的是
+ * http://localhost:5173，本机浏览器解析 localhost 只走 127.0.0.1 / ::1，于是直接
+ * ECONNREFUSED —— 表现就像「前端启动失败」，其实进程活得好好的。
+ *
+ * 这里在回环上起两个纯 TCP 转发口（IPv4 + IPv6，因为 localhost 可能先被解析成 ::1），
+ * 把连接原样接到真正的监听地址。裸 TCP 转发对 HTTP 和 HMR 的 WebSocket 都透明。
+ */
+function loopbackBridge(host: string, port: number): Plugin {
+  const isLoopbackHost = (value: string) =>
+    value === '127.0.0.1' ||
+    value === 'localhost' ||
+    value === '::1' ||
+    value === '[::1]' ||
+    value === '0.0.0.0' ||
+    value === '::';
+
+  return {
+    name: 'sakura-loopback-bridge',
+    apply: 'serve',
+    configureServer(server) {
+      const httpServer = server.httpServer;
+      if (!httpServer) return;
+      // 绑的是回环或全部地址时，回环本来就是通的，不用再补。
+      if (isLoopbackHost(host)) return;
+
+      const bridges: import('node:net').Server[] = [];
+
+      const attach = () => {
+        const address = httpServer.address();
+        const actualPort =
+          address && typeof address === 'object' && 'port' in address ? address.port : port;
+        const target = { host, port: actualPort };
+
+        for (const listenHost of ['127.0.0.1', '::1']) {
+          const bridge = createNetServer((socket) => {
+            const upstream = netConnect(target);
+            // 任一侧断开就把另一侧销毁，避免 HMR 长连接泄漏。
+            upstream.on('error', () => socket.destroy());
+            socket.on('error', () => upstream.destroy());
+            upstream.pipe(socket);
+            socket.pipe(upstream);
+          });
+          bridge.on('error', (error: NodeJS.ErrnoException) => {
+            // 端口被占或无 IPv6 支持时只提示，不影响主 dev server 继续跑。
+            if (error.code !== 'EADDRINUSE' && error.code !== 'EADDRNOTAVAIL') {
+              server.config.logger.warn(`[sakura] 回环转发 ${listenHost} 失败：${error.message}`);
+            }
+          });
+          bridge.listen({ host: listenHost, port: actualPort, exclusive: true });
+          bridges.push(bridge);
+        }
+      };
+
+      if (httpServer.listening) attach();
+      else httpServer.once('listening', attach);
+
+      const closeBridges = () => {
+        for (const bridge of bridges) bridge.close();
+        bridges.length = 0;
+      };
+      httpServer.once('close', closeBridges);
+      process.once('exit', closeBridges);
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -56,6 +127,7 @@ export default defineConfig({
         });
       },
     },
+    loopbackBridge(process.env.VITE_DEV_HOST || devHost(), 5173),
   ],
   resolve: {
     alias: {
