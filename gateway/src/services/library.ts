@@ -517,29 +517,26 @@ export async function listHistory(
   userId: string,
   limit = 100,
 ): Promise<Array<UnifiedTrack & { playedAt: string }>> {
+  // 同一首歌只出现一次：`distinct on` 按 (platform, track_id) 取每组最新一条，
+  // 再按 played_at 排序。这样反复播放只会让这首歌顶到最前面，
+  // 而表里仍然保留全部播放事件（统计要按事件时间算，见 recordPlay 的注释）。
   const rows = await query<TrackRow & { played_at: Date }>(
     `select platform, track_id, track_mid, numeric_id, title, artists, album, cover, duration_ms, played_at,
             artists_json, album_id, album_platform
-       from play_history where user_id = $1 order by played_at desc limit $2`,
+       from (
+         select distinct on (platform, track_id) *
+           from play_history
+          where user_id = $1
+          order by platform, track_id, played_at desc, id desc
+       ) latest
+      order by played_at desc
+      limit $2`,
     [userId, limit],
   );
   return rows.map((row) => ({ ...rowToTrack(row), playedAt: new Date(row.played_at).toISOString() }));
 }
 
 export async function recordPlay(userId: string, track: UnifiedTrack): Promise<void> {
-  const source = track.sources[0];
-  // 5 分钟内重复播放同一首歌只刷新时间，避免历史记录被单曲循环刷屏。
-  const recent = await one<{ id: string }>(
-    `select id from play_history
-      where user_id = $1 and platform = $2 and track_id = $3 and played_at > now() - interval '5 minutes'
-      order by played_at desc limit 1`,
-    [userId, source.platform, source.id],
-  );
-  if (recent) {
-    await execute('update play_history set played_at = now() where id = $1', [recent.id]);
-    return;
-  }
-
   const [
     platform,
     trackId,
@@ -554,6 +551,12 @@ export async function recordPlay(userId: string, track: UnifiedTrack): Promise<v
     albumId,
     albumPlatform,
   ] = trackColumns(track);
+  // 每次播放插一行（原始事件流）。
+  //
+  // 刻意**不**在这里做「一首歌一行」的合并：统计要按事件时间算，
+  // 一旦把历史合并成一行并覆盖 played_at，按时间窗口统计就会把这歌的全部
+  // 历史次数都算进窗口内（今日播放量会虚高数倍）。
+  // 「列表里同一首歌只出现一次」交给 listHistory 的 distinct on。
   await execute(
     `insert into play_history
        (user_id, platform, track_id, track_mid, numeric_id, title, artists, album, cover, duration_ms,

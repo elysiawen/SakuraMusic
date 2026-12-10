@@ -327,7 +327,14 @@ export async function userStats(userId: string): Promise<{
     `select
        (select count(*) from playlists where user_id = $1)::text as playlists,
        (select count(*) from favorites where user_id = $1)::text as favorites,
-       (select count(*) from play_history where user_id = $1)::text as history`,
+       -- 历史列表去重后展示的是「听过的不同歌曲数」，这里与列表口径保持一致。
+       -- 用 distinct on 而不是 count(distinct (a, b))：跟 library.listHistory 的
+       -- 去重方式一模一样，两处数字永远对得上，也不用依赖行构造器的 DISTINCT。
+       (select count(*) from (
+          select distinct on (platform, track_id) 1
+            from play_history where user_id = $1
+           order by platform, track_id
+        ) d)::text as history`,
     [userId],
   );
   const row = rows[0];

@@ -87,8 +87,10 @@ export const useLibraryStore = defineStore('library', () => {
     try {
       await libraryApi.recordPlay(track);
       history.value = [track, ...history.value.filter((item) => item.key !== track.key)].slice(0, 300);
-    } catch {
-      // 历史记录失败不影响播放。
+    } catch (error) {
+      // 历史记录失败不影响播放，但**不能静默吞掉**：
+      // 之前这里什么都不打，结果「放歌不进历史」这种问题只能靠用户反馈才发现。
+      console.warn('[sakura] 记录播放历史失败:', error);
     }
   }
 

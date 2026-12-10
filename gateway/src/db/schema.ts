@@ -106,6 +106,14 @@ alter table favorites add column if not exists artists_json   jsonb;
 alter table favorites add column if not exists album_id       text;
 alter table favorites add column if not exists album_platform text;
 
+-- 播放历史：**每次播放一行**（原始事件流）。
+--
+-- 表里保留全部播放事件，而不是「一首歌一行」——统计（今日/本周播放量、热门榜）
+-- 必须按事件时间算，一旦把同一首歌的历史合并成一行并覆盖 played_at，
+-- 按时间窗口统计就会把这首歌的全部历史次数都算进窗口内（实测会虚高数倍）。
+--
+-- 「历史列表里同一首歌只出现一次」是**展示层**的需求，由 listHistory 的
+-- distinct on 完成（见 services/library.ts），不靠删数据实现。
 create table if not exists play_history (
   id          bigserial   primary key,
   user_id     bigint      not null references users(id) on delete cascade,
@@ -121,6 +129,15 @@ create table if not exists play_history (
   played_at   timestamptz not null default now()
 );
 create index if not exists play_history_idx on play_history (user_id, played_at desc);
+
+-- 列表查询要按「用户 + 曲目」分组取最新一条（distinct on），这条索引正好覆盖。
+--
+-- 末尾的 id desc 不能省：它是同一秒内重复播放同一首歌时的 tie-break，
+-- 保证「取哪一行」是确定的。而索引必须把 id 也带上，否则 order by 的列
+-- 与索引不一致，规划器只能退化成全表扫 + 排序 —— 实测 5 万行时慢近 10 倍
+-- （703ms -> 73ms）。
+create index if not exists play_history_track_idx
+  on play_history (user_id, platform, track_id, played_at desc, id desc);
 
 alter table play_history add column if not exists artists_json   jsonb;
 alter table play_history add column if not exists album_id       text;

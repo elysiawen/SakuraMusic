@@ -30,6 +30,19 @@ from mobile import mobile_sessions
 from routes import album, login, mobile, recommend, search, singer, song, songlist, top, user
 from session import qr_sessions
 
+try:
+    from compat import describe as describe_compat
+except ImportError:  # pragma: no cover - 只在部署漏文件时走到
+    # `compat.py` 是搜索的兜底补丁（见该文件）。万一部署时漏了它，
+    # 这里**不能**让整个服务起不来 —— 缺了补丁最多是搜索报错，
+    # 而 ImportError 会让 QQ 上游全线不可用（连 /health 都没有）。
+    # 漏文件时 `/health` 的 compat 段会明确报出来。
+    def describe_compat() -> dict[str, object]:  # type: ignore[misc]
+        return {
+            "patchNeeded": None,
+            "error": "compat.py 缺失：搜索可能因上游裁剪字段而失败",
+        }
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -90,6 +103,9 @@ def create_app() -> FastAPI:
             },
             "qrSessions": qr_sessions.size(),
             "mobileSessions": mobile_sessions.size(),
+            # 兼容补丁的自查：`patchNeeded` 变 false 就说明上游自己修好了，
+            # 可以挑个版本把 compat.py 删掉（见该文件末尾）。
+            "compat": describe_compat(),
             # 与网易云上游的 /health 对齐：把缓存战绩也报出来（见 cache.ResponseCache.stats）。
             "cache": response_cache.stats(),
         }

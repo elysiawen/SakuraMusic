@@ -83,6 +83,7 @@ export async function overview(): Promise<AdminOverview> {
        (select count(distinct user_id) from play_history
          where played_at >= (date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai'))::text as users_active_today,
        (select count(*) from sessions where expires_at > now())::text as sessions_active,
+       -- 播放次数按事件行数算：play_history 每次播放一行，所以 count(*) 就是播放次数。
        (select count(*) from play_history
          where played_at >= (date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai'))::text as plays_today,
        (select count(*) from play_history
@@ -372,6 +373,9 @@ export async function getUserDetail(userIdRaw: string): Promise<AdminUserDetail>
     [userId],
   );
 
+  // 刻意**不**去重：管理员看的是「这个用户最近做了 20 次什么播放动作」，
+  // 保留事件流才能看出刷歌/异常行为。用户自己的历史列表（library.listHistory）
+  // 才按曲目去重 —— 那是「我最近听过什么」，两种视角不同，口径也就不该一样。
   const playRows = await query<{
     platform: string;
     title: string;
