@@ -9,9 +9,11 @@
 # to a declarative form (methods now return awaitable request descriptors) and
 # bumped the Android protocol. 0.9.0 is additive on that kernel: it fixes the
 # empty response-cookie snapshot, converts songlist write types, adds singer MV
-# tags/filters and caps the async pager at 100 pages by default. The gateway-facing
-# field names are verified against the exact release, so bump this deliberately
-# and smoke-test after doing so.
-qqmusic-api-python==0.9.0
+# tags/filters and caps the async pager at 100 pages by default. 0.9.1 makes the
+# display-only search fields optional (isonly/language/status/title_extra/...),
+# so the compat shim we used to carry for the 2026-12-10 field trim is gone.
+# The gateway-facing field names are verified against the exact release, so bump
+# this deliberately and smoke-test after doing so.
+qqmusic-api-python==0.9.1
 fastapi>=0.115
 uvicorn>=0.30

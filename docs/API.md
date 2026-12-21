@@ -12,17 +12,31 @@
 
 ## 最近更新
 
+> **2026-12-21** —— **QQ 上游升到 `0.9.1`，`compat.py` 已删除**（网关与客户端契约不变）：
+>
+> - 0.9.1（2026-12-13 发布）把 12-10 那批被裁的展示型字段在 SDK 模型里改成了带默认值的
+>   可选字段（`base.Song` 的 `isonly` / `language` / `genre` / `index_cd` / `index_album` /
+>   `status` / `label` / `bpm` / `ov` / `sa` / `es` / `vf`，`search.SongSearch` 的
+>   `title_extra` / `fav_show` / `desc` / `desc_icon` / `hotness_desc` / `vec_hotness` /
+>   `content` / `new_status` / `protect`，`search.SearchByTypeResponse` 的 `meta` 与各分类桶，
+>   `models/user.py` 的三个收藏响应），**核心字段（`id` / `mid` / `name` / `singer` / `album` /
+>   `file` / `pay` / `interval`）仍然必填** —— 上游若把它们也裁了照样会报错，校验保护没有丢。
+> - 因此 `qq-upstream/compat.py` 整体删除，`routes/search.py` 回到直接 `await` SDK 请求描述符，
+>   `/health` 不再有 `compat` 段。升级后实测 10 种 `search_type` 全部 `code=0`。
+> - 对外契约没有变化：`/api/search/*` 的入参与返回结构、各客户端解析逻辑都不需要改。
+>
 > **2026-12-10** —— **QQ 搜索恢复可用**（上游把响应里的展示型字段裁掉了，网关与客户端契约不变）：
 >
 > - QQ 音乐服务端从今天起，`music.search.SearchCgiService/DoSearchForQQMusicMobile`
 >   只回 44 个歌曲字段，`isonly` / `language` / `status` / `ov` / `es` / `bpm` / `content` /
 >   `protect` / `title_extra` / `desc` / `hotness_desc` / `vec_hotness` 等全部消失，
->   `selectors` 里也出现了缺 `id` / `name` 的项。SDK（`0.9.0`，当前最新发布版）把这些
+>   `selectors` 里也出现了缺 `id` / `name` 的项。SDK（`0.9.0`，当时最新发布版）把这些
 >   仍声明为必填，于是**每一种搜索类型**都在 pydantic 校验阶段直接 500，网关侧表现为
 >   「搜索失败」。
 > - 处理方式：`qq-upstream/compat.py` 提供一组只放宽这批展示型字段的响应模型子类，
 >   由 `routes/search.py` 显式使用。**`id` / `mid` / `name` / `singer` / `album` / `file` /
 >   `pay` / `interval` 等核心字段仍受校验保护** —— 上游若把这些也裁了，照样会报错。
+>   （该补丁已在 2026-12-21 随 0.9.1 升级删除，见上。）
 > - 对外契约没有变化：`/api/search/*` 的入参与返回结构、各客户端解析逻辑都不需要改。
 >   被裁掉的字段在响应里取空值（`0` / `""` / `[]`），网关本来也不读它们。
 > - **这个补丁会自己过期**：`GET /health` 的 `compat` 段是它的自查。`patchNeeded` 变
