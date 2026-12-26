@@ -1,7 +1,7 @@
 import { apiRequest } from './client';
 import type { Platform } from './types';
 
-export type ConnectDeviceKind = 'web' | 'android' | 'windows';
+export type ConnectDeviceKind = 'web' | 'android' | 'windows' | 'macos' | 'linux' | 'unknown';
 
 /**
  * 播放模式（与 `stores/player` 的 `PlayMode` 一一对应）。

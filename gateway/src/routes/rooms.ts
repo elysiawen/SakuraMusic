@@ -26,7 +26,7 @@ export async function registerRoomRoutes(app: FastifyInstance): Promise<void> {
     Body: {
       deviceId?: string;
       name?: string;
-      /** 设备形态（web / android / windows），见 connect 协议。 */
+      /** 设备形态（web / android / windows / macos），见 connect 协议。 */
       deviceKind?: string;
       /** 房间类型：duo（双人房，默认）/ group（多人房，尚未开放）。 */
       kind?: string;

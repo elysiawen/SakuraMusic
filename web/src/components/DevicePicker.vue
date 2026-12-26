@@ -177,7 +177,7 @@ function isSelf(device: ConnectDevice): boolean {
 
 function iconOf(device: ConnectDevice): string {
   if (device.kind === 'android') return 'phone';
-  if (device.kind === 'windows') return 'laptop';
+  if (device.kind === 'windows' || device.kind === 'macos' || device.kind === 'linux') return 'laptop';
   return 'device';
 }
 

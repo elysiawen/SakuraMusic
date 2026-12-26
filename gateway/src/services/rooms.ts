@@ -14,7 +14,7 @@
  * - 成员与 SSE 连接**解耦**：断线只置 `online:false` 并给 10 分钟宽限，回来后自动补推快照。
  */
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
-import { listOnlineDeviceIds, sendToDevice } from './connect';
+import { listOnlineDeviceIds, normalizeDeviceKind, sendToDevice } from './connect';
 import { sanitizeTrack, type TrackSnapshot } from './playback';
 import { addTogetherSeconds, addTogetherSession, readTogetherSeconds } from './roomStats';
 
@@ -357,14 +357,13 @@ function normalizeDeviceId(value: unknown): string {
   return id;
 }
 
-function normalizeKind(value: unknown): string {
-  return value === 'android' || value === 'windows' ? value : 'web';
-}
-
 function defaultDeviceName(kind: string): string {
   if (kind === 'android') return 'Android 设备';
   if (kind === 'windows') return 'Windows 设备';
-  return '网页端';
+  if (kind === 'macos') return 'macOS 设备';
+  if (kind === 'linux') return 'Linux 设备';
+  if (kind === 'web') return '网页端';
+  return '未知设备';
 }
 
 function generateCode(): string {
@@ -784,7 +783,7 @@ function bindMember(
   role: RoomRole = 'member',
 ): RoomMember {
   const deviceId = normalizeDeviceId(device.deviceId);
-  const kind = normalizeKind(device.kind);
+  const kind = normalizeDeviceKind(device.kind);
   const deviceName =
     String(device.name ?? '').trim().slice(0, NAME_MAX) || defaultDeviceName(kind);
 

@@ -128,9 +128,16 @@ export function describeUserAgent(ua: string | null): string {
 
 export const DEVICE_KIND_LABEL: Record<string, string> = {
   web: '网页端',
-  android: '安卓',
+  android: 'Android',
   windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
 };
+
+/** 设备形态展示文案；不认识的形态统一显示「未知设备」。 */
+export function deviceKindText(kind: string): string {
+  return DEVICE_KIND_LABEL[kind] ?? '未知设备';
+}
 
 export function deviceKey(device: { userId: string; deviceId: string }): string {
   return `${device.userId}:${device.deviceId}`;

@@ -41,8 +41,8 @@ export interface RoomMember {
   avatar: string | null;
   deviceId: string;
   deviceName: string;
-  /** 设备形态（web/android/windows），与房间类型无关。 */
-  kind: 'web' | 'android' | 'windows';
+  /** 设备形态（web/android/windows/macos/linux），与房间类型无关。 */
+  kind: 'web' | 'android' | 'windows' | 'macos' | 'linux' | 'unknown';
   online: boolean;
   /** 收件的**这台设备**就占着这个席位。服务端按接收方逐个填。 */
   me: boolean;

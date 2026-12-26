@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { badRequest } from '../lib/errors';
 import * as admin from '../services/admin';
+import { DEVICE_KINDS } from '../services/connect';
 
 /** 统一解析分页参数：page 最小 1，limit 落在 [1, 100]。 */
 function parsePaging(
@@ -45,14 +46,14 @@ function parseSessionStatusFilter(raw: unknown): 'active' | 'expired' | null {
   return value;
 }
 
-/** 设备形态筛选只接受 web / android / windows。 */
-function parseDeviceKindFilter(raw: unknown): 'web' | 'android' | 'windows' | null {
-  const value = String(raw ?? '').trim();
+/** 设备形态筛选：web / android / windows / macos / linux。 */
+function parseDeviceKindFilter(raw: unknown): admin.AdminDeviceKindFilter | null {
+  const value = String(raw ?? '').trim().toLowerCase();
   if (!value) return null;
-  if (value !== 'web' && value !== 'android' && value !== 'windows') {
-    throw badRequest('kind 只支持 web、android 或 windows', 'invalid_kind');
+  if (!(DEVICE_KINDS as readonly string[]).includes(value)) {
+    throw badRequest('kind 只支持 web、android、windows、macos 或 linux', 'invalid_kind');
   }
-  return value;
+  return value as admin.AdminDeviceKindFilter;
 }
 
 function optionalText(raw: unknown): string | null {

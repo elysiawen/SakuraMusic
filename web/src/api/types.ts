@@ -347,7 +347,7 @@ export interface AdminDevice {
   nickname: string;
   deviceId: string;
   name: string;
-  kind: 'web' | 'android' | 'windows' | string;
+  kind: 'web' | 'android' | 'windows' | 'macos' | 'linux' | 'unknown' | string;
   connectedAt: string;
   playing: boolean;
   track: string | null;

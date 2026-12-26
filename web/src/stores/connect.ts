@@ -197,11 +197,11 @@ const SSE_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
 /**
  * 上报的设备形态，决定它在别人的设备列表里显示什么图标。
  *
- * Web 端也要跟着走：手机浏览器打开的页面同样是「移动设备」，
- * 一律报 web 的话，它会在列表里顶着一个桌面显示器图标。
+ * 只有原生客户端才报各自的平台（如安卓客户端报 android）；
+ * 网页端无论手机还是电脑浏览器，一律报 web。
  */
 function resolveKind(): ConnectDeviceKind {
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'android' : 'web';
+  return 'web';
 }
 
 function readEvent<T>(event: Event): T | null {

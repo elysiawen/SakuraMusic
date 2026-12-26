@@ -7,9 +7,9 @@ import AdminPageHeader from '@/admin/pages/AdminPageHeader.vue';
 import {
   ADMIN_DEFAULT_PAGE_SIZE,
   ADMIN_PAGE_SIZES,
-  DEVICE_KIND_LABEL,
   adminErrorMessage,
   deviceKey,
+  deviceKindText,
 } from '@/admin/shared';
 import { useConfirm } from '@/composables/useConfirm';
 import { useToast } from '@/composables/useToast';
@@ -24,7 +24,10 @@ const devicesPage = ref(1);
 const devicesLimit = ref(ADMIN_DEFAULT_PAGE_SIZE);
 const devicesLoading = ref(false);
 const devicesError = ref('');
-const filters = reactive({ query: '', kind: '' as '' | 'web' | 'android' | 'windows' });
+const filters = reactive({
+  query: '',
+  kind: '' as '' | 'web' | 'android' | 'windows' | 'macos' | 'linux',
+});
 const kicking = ref<string | null>(null);
 
 const pageCount = computed(() => Math.max(1, Math.ceil(devicesTotal.value / devicesLimit.value)));
@@ -130,8 +133,10 @@ onActivated(() => void loadDevices());
         <select v-model="filters.kind" class="input admin-select" @change="reloadFromFirstPage">
           <option value="">全部形态</option>
           <option value="web">网页端</option>
-          <option value="android">安卓</option>
           <option value="windows">Windows</option>
+          <option value="macos">macOS</option>
+          <option value="linux">Linux</option>
+          <option value="android">Android</option>
         </select>
         <button class="btn" type="button" :disabled="devicesLoading" @click="reloadFromFirstPage">
           <AppIcon name="refresh" :size="13" :class="{ spin: devicesLoading }" />
@@ -178,7 +183,9 @@ onActivated(() => void loadDevices());
                         :name="
                           device.kind === 'android'
                             ? 'phone'
-                            : device.kind === 'windows'
+                            : device.kind === 'windows' ||
+                                device.kind === 'macos' ||
+                                device.kind === 'linux'
                               ? 'laptop'
                               : 'device'
                         "
@@ -188,7 +195,7 @@ onActivated(() => void loadDevices());
                     <span class="stack" style="gap: 0; min-width: 0">
                       <strong class="truncate">{{ device.name }}</strong>
                       <span class="muted" style="font-size: 11.5px">
-                        {{ DEVICE_KIND_LABEL[device.kind] ?? device.kind }}
+                        {{ deviceKindText(device.kind) }}
                       </span>
                     </span>
                   </div>

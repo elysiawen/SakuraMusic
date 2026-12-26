@@ -14,7 +14,15 @@ import type { FastifyReply } from 'fastify';
 import { badRequest, notFound } from '../lib/errors';
 import { DAY_MS, readNumber, readString, sanitizeTrack, type TrackSnapshot } from './playback';
 
-export type DeviceKind = 'web' | 'android' | 'windows';
+/** 设备形态：网页端 / Android / Windows / macOS / Linux；不认识的值归为 unknown（显示「未知设备」）。 */
+export const DEVICE_KINDS = ['web', 'android', 'windows', 'macos', 'linux'] as const;
+
+export type DeviceKind = (typeof DEVICE_KINDS)[number] | 'unknown';
+
+export function normalizeDeviceKind(value: unknown): DeviceKind {
+  const kind = String(value ?? '').trim().toLowerCase();
+  return (DEVICE_KINDS as readonly string[]).includes(kind) ? (kind as DeviceKind) : 'unknown';
+}
 
 // 曲目快照（TrackSnapshot / TrackSourceSnapshot）与清洗规则见 ./playback —— 「一起听」房间复用同一份。
 
@@ -192,16 +200,15 @@ function normalizeDeviceId(value: string): string {
   return id;
 }
 
-function normalizeKind(value: string): DeviceKind {
-  return value === 'android' || value === 'windows' ? value : 'web';
-}
-
 function normalizeName(value: string, kind: DeviceKind): string {
   const name = String(value ?? '').trim().slice(0, NAME_MAX);
   if (name) return name;
   if (kind === 'android') return 'Android 设备';
   if (kind === 'windows') return 'Windows 设备';
-  return '网页端';
+  if (kind === 'macos') return 'macOS 设备';
+  if (kind === 'linux') return 'Linux 设备';
+  if (kind === 'web') return '网页端';
+  return '未知设备';
 }
 
 /**
@@ -276,7 +283,7 @@ function broadcast(userId: string): void {
  */
 export function attachDevice(reply: FastifyReply, userId: string, input: AttachInput): void {
   const deviceId = normalizeDeviceId(input.deviceId);
-  const kind = normalizeKind(input.kind);
+  const kind = normalizeDeviceKind(input.kind);
   const name = normalizeName(input.name, kind);
   const devices = bucket(userId);
 

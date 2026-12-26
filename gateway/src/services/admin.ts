@@ -9,7 +9,7 @@ import type { FastifyRequest } from 'fastify';
 import { execute, one, query } from '../db';
 import { hashPassword } from '../lib/crypto';
 import { badRequest, forbidden, notFound } from '../lib/errors';
-import { disconnectDevice, disconnectUserDevices, snapshotDevices } from './connect';
+import { disconnectDevice, disconnectUserDevices, snapshotDevices, type DeviceKind } from './connect';
 import { requireUser, type UserRow } from './users';
 
 /** 管理员鉴权：先确认已登录，再确认角色。 */
@@ -894,9 +894,16 @@ export interface AdminDeviceList {
   pageCount: number;
 }
 
+/** 设备形态筛选：web / android / windows / macos / linux。 */
+export type AdminDeviceKindFilter = DeviceKind;
+
+function matchesKindFilter(kind: string, filter: AdminDeviceKindFilter): boolean {
+  return kind === filter;
+}
+
 export interface ListDevicesParams {
   query: string;
-  kind: 'web' | 'android' | 'windows' | null;
+  kind: AdminDeviceKindFilter | null;
   page: number;
   limit: number;
 }
@@ -940,7 +947,7 @@ export async function listDevices(params: ListDevicesParams): Promise<AdminDevic
       };
     })
     .filter((item) => {
-      if (params.kind && item.kind !== params.kind) return false;
+      if (params.kind && !matchesKindFilter(item.kind, params.kind)) return false;
       if (!needle) return true;
       return [item.username, item.nickname, item.name].some((value) =>
         value.toLowerCase().includes(needle),
